@@ -205,6 +205,16 @@ __DARK_TOKENS__
   text-align: left;
   white-space: pre-line;
 }
+/* Invisible bridge over the 6px gap: the box is inside the term, so the
+   pointer stays "on the term" while moving down into the box (WCAG 1.4.13). */
+.fc-tip::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 8px;
+}
 .fc-term:hover .fc-tip,
 .fc-term:focus .fc-tip {
   display: block;
