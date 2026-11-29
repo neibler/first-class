@@ -17,7 +17,7 @@ from frontend.relations_text import (
 from frontend.shap_client import load_model_shap
 from frontend.shap_explanations import group_shap_features
 from frontend.shap_presentation import select_factors
-from frontend.ui import card, detail_link, page_heading
+from frontend.ui import card, detail_link, empty_state, page_heading
 
 DIRECTIONS = {"increase": "▲ 비중을 높이는 쪽", "decrease": "▼ 비중을 낮추는 쪽"}
 
@@ -36,7 +36,12 @@ with card("factors"):
         st.warning(str(exc))
         shap = None
     if shap and ticker not in shap["assets"]:
-        st.info(f"{ticker}의 AI 판단 기록이 없습니다.")
+        empty_state(
+            f"{ticker}의 AI 판단 기록이 없습니다. "
+            "AI가 이 ETF를 담지 않았거나 판단 기록이 저장되지 않은 경우예요.",
+            icon="hourglass_empty",
+            link=("app_pages/shap.py", "판단 기록이 있는 ETF 보기", "hub"),
+        )
     elif shap:
         row = shap["assets"][ticker]["decisions"][-1]
         # The period selector below does not apply here: SHAP is stored per
@@ -64,8 +69,7 @@ with card("factors"):
             for factor in selected:
                 st.markdown(
                     f"**{factor['label']}** · "
-                    f"{DIRECTIONS.get(factor['direction'], '영향 없음')}",
-                    help=factor["explanation"],
+                    f"{DIRECTIONS.get(factor['direction'], '영향 없음')}"
                 )
         st.caption(
             "자세히 보기에서는 결정일을 바꿔 저장된 "

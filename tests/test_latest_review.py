@@ -217,6 +217,8 @@ def test_correlation_error_keeps_footer_and_retry(monkeypatch):
         raise APIError("test API unavailable")
 
     monkeypatch.setattr(correlation_client, "load_correlations", unavailable)
+    # The holdings mix calls the matrix API; keep it off a running server too.
+    monkeypatch.setattr(correlation_client, "load_correlation_matrix", unavailable)
     monkeypatch.setattr(
         api_client,
         "get_health",

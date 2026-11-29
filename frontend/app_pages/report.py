@@ -13,19 +13,28 @@ from frontend.portfolio_sections import (
     risk_card,
     trades_card,
 )
-from frontend.ui import card, detail_link, page_heading
+from frontend.ui import card, detail_link, page_heading, skeleton
 
 page_heading(
     "운용 리포트",
     "REPORT / 03",
     "지난 기간 동안 AI가 언제, 왜 사고팔았는지와 그 사이 내 돈이 얼마나 오르내렸는지 정리했어요.",
 )
+loading = skeleton(rows=3)
 try:
     portfolio = load_portfolio(None)
 except InvestmentAPIError as exc:
     st.warning(str(exc))
     portfolio = None
 changes = load_changes()
+loading.empty()
+
+
+def signed(value):
+    """A return in Korean convention colors: red = 이익, blue = 손실."""
+    color = "red" if value >= 0 else "blue"
+    return f":{color}[**{value:+.1%}**]"
+
 
 trades_card(portfolio, changes)
 risk_card(portfolio)
@@ -38,8 +47,8 @@ with card("report-compare"):
         st.markdown(
             # Bold must not end right before Hangul after "%": CommonMark then
             # leaves the closing ** unmatched and shows the asterisks.
-            f"같은 기간 AI 포트폴리오는 **{mine:+.1%}**, "
-            f"{MARKET}만 들고 있었다면 **{spy:+.1%}** 였어요."
+            f"같은 기간 AI 포트폴리오는 {signed(mine)}, "
+            f"{MARKET}만 들고 있었다면 {signed(spy)} 였어요."
         )
         st.caption(
             "같은 비용 규칙으로 계산한 다른 전략들과의 비교와, 그 차이가 우연인지 확인하는 "

@@ -96,8 +96,9 @@ def test_trades_page_shows_rebalancing_changes_from_the_api(page):
     # Policy-neutral: low-churn compares with the last trade, not the AI target.
     assert "💬 비중 차이가 조정 기준보다 커져서 다시 맞췄어요." in text
     # Same rounded changes as the table: +34 GLD, +27 EFA, +4 SMH / -36 SHY ...
-    assert "▲ **늘린 자산** 금(GLD), 미국 외 선진국 주식(EFA) 외 1개" in text
-    assert "▼ **줄인 자산** 미국 단기국채(SHY), 산업금속(DBB) 외 1개" in text
+    # Korean convention: red ▲ = 늘림, blue ▼ = 줄임.
+    assert ":red[▲] **늘린 자산** 금(GLD), 미국 외 선진국 주식(EFA) 외 1개" in text
+    assert ":blue[▼] **줄인 자산** 미국 단기국채(SHY), 산업금속(DBB) 외 1개" in text
     details = next(e for e in page.expander if e.label.startswith("자세히 보기"))
     assert details.label == "자세히 보기 · 날짜별 비중 표"
     assert [d for d in details.dataframe]
@@ -190,34 +191,31 @@ def test_risk_page_shows_only_portfolio_wide_risk(page):
         "S&P500과 비교하면 비슷하게 떨어지고, 비슷하게 오르내렸어요."
     ]
     # The period stays visible in one line, since the portfolio page can differ.
-    assert (
-        "평가 기간 전체(2026-01-01 ~ 2026-06-30) 기준 · 현재 낙폭만 마지막 날 · "
-        "숫자 아래 회색 글씨는 S&P500"
-    ) in [c.value for c in page.caption]
+    # 현재 낙폭 is an underlined glossary term inside that line.
+    period = next(c.value for c in page.caption if c.value.startswith("평가 기간 전체"))
+    assert period.startswith("평가 기간 전체(2026-01-01 ~ 2026-06-30) 기준 · ")
+    assert 'class="fc-term"' in period and ">현재 낙폭</span>만 마지막 날" in period
+    assert "숫자 아래 회색 글씨는 S&P500" in period
     readings = [c.value for c in page.caption if c.value.startswith("👉")]
-    # No sentences under the three main numbers; inside the folded VaR part only
-    # the market comparison remains (the money example says the rest).
+    # No sentences under the three main numbers; under VaR·CVaR only the
+    # market comparison.
     assert readings == [
         "👉 평소 나쁜 날의 손실이 S&P500과 비슷했어요.",
         "👉 아주 나쁜 날의 손실은 S&P500과 비슷했어요.",
     ]
-    # The drawdown chart says whose drawdown it is.
+    # The drawdown chart says whose drawdown it is ("하락폭" is an underlined term).
     assert any(
-        c.value.startswith("하락폭은 내 돈이 가장 많았던 때보다") for c in page.caption
+        ">하락폭</span>은 내 돈이 가장 많았던 때보다" in c.value for c in page.caption
     )
-    assert (
-        "1,000만 원이었다면 평소 나쁜 날 하루 약 15만 원, "
-        "아주 나쁜 날에는 평균 약 19만 원을 잃은 셈이에요."
-    ) in [c.value for c in page.caption]
-    assert "1,000만 원이었다면" in page.metric[0].help
+    # The underlined terms explain the numbers: no money examples, no ? help,
+    # and VaR·CVaR are shown directly instead of folded away.
+    assert not any("1,000만 원이었다면" in c.value for c in page.caption)
+    assert not any(m.help for m in page.metric)
     assert any(e.label == "계산 기준과 원자료 (검증용)" for e in page.expander)
-    # VaR·CVaR are folded away for beginners, explained inside.
-    folded = next(e for e in page.expander if "VaR·CVaR" in e.label)
-    assert folded.label == "자세히 보기 · 하루 예상 손실(VaR·CVaR)"
-    assert [m.label for m in folded.metric] == [
-        "하루 예상 손실 · VaR 95%",
-        "나쁜 날 평균 손실 · CVaR 95%",
-    ]
+    assert not any("VaR·CVaR" in e.label for e in page.expander)
+    labels = " ".join(h.proto.body for h in page.get("html"))
+    assert 'class="fc-term"' in labels
+    assert "하루 예상 손실 · VaR 95%</span>" in labels
 
 
 def test_gain_only_var_is_not_shown_as_a_loss(page, monkeypatch):

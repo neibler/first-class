@@ -1,5 +1,7 @@
 """Display the current outcome separately from one reusable session success."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import streamlit as st
@@ -25,6 +27,57 @@ STEP_NAMES = {
     "Rewriter": "③-1 검색어 고쳐 다시 찾기",
     "Analyst": "④ 근거로 답 쓰기",
 }
+
+
+# Waiting screen: (seconds after sending, step). The server reports no live
+# progress, so steps advance on typical timings measured 2026-11-27 (DB open
+# + planner ~8s, search ~6s, grading ~15s, answer ~7s). The last step stays
+# until the answer arrives.
+PROGRESS_STEPS = [
+    (0, "질문 나누기"),
+    (8, "뉴스 찾기"),
+    (14, "관련 있는 뉴스 고르기"),
+    (28, "근거로 답 쓰기"),
+]
+
+
+def progress_html(current):
+    items = []
+    for index, (_, name) in enumerate(PROGRESS_STEPS):
+        state = "done" if index < current else "now" if index == current else "next"
+        mark = "✓" if state == "done" else str(index + 1)
+        items.append(
+            f'<li class="fc-step fc-step-{state}">'
+            f'<span class="fc-step-mark">{mark}</span>{name}</li>'
+        )
+    return (
+        f'<ol class="fc-steps">{"".join(items)}</ol>'
+        '<div class="fc-step-note">보통 30초~1분 걸려요. '
+        "단계는 평소 걸리는 시간에 맞춰 보여 드려요.</div>"
+    )
+
+
+def research_with_progress(request):
+    """Send the request in the background and show the steps meanwhile."""
+    holder = st.empty()
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        future = pool.submit(api_client.post_research, **request)
+        started, shown = time.monotonic(), None
+        while not future.done():
+            elapsed = time.monotonic() - started
+            current = max(
+                i for i, (at, _) in enumerate(PROGRESS_STEPS) if elapsed >= at
+            )
+            if current != shown:  # redraw only on a new step: smooth pulse
+                holder.html(progress_html(current))
+                shown = current
+            time.sleep(0.3)
+        return future.result()
+    finally:
+        holder.empty()
+        # Leaving the page stops this script; never block on the request.
+        pool.shutdown(wait=False)
 
 
 def reasoning_steps(result):
@@ -161,7 +214,9 @@ with st.container(key="card-request"):
             max_chars=2000,
             key="research_question",
             persist_state="session",
-            help="앞뒤 공백을 정리해 전송합니다. 최종 입력 검증은 API가 수행합니다.",
+        )
+        st.caption(
+            "앞뒤 공백은 정리해서 보내고, 입력이 맞는지는 서버가 한 번 더 확인해요."
         )
         selected_date = st.date_input(
             "기준일",
@@ -173,7 +228,6 @@ with st.container(key="card-request"):
             format="YYYY-MM-DD",
             key="research_date",
             persist_state="session",
-            help="선택한 날짜까지의 뉴스를 검색합니다.",
         )
         st.form_submit_button(
             "분석 실행",
@@ -186,11 +240,6 @@ with st.container(key="card-request"):
             f"선택한 기준일이 뉴스 DB 자료 범위({coverage[0]:%Y-%m-%d} ~ "
             f"{coverage[1]:%Y-%m-%d}) 밖이라 분석하지 않습니다."
         )
-    st.caption(
-        "버튼을 누를 때만 처리합니다. 마지막 성공 결과와 질문·기준일이 같으면 현재 세션에서 재사용합니다. "
-        "응답 대기 제한은 120초입니다. 처리 중 재클릭은 즉시 전달되지 않을 수 있으며, "
-        "재클릭·대기 종료·페이지 이동은 서버 분석 취소나 재시작을 보장하지 않습니다."
-    )
 
 pending = st.session_state.pop("research_pending", None)
 if pending is not None:
@@ -209,8 +258,7 @@ if pending is not None:
             # "no evidence" after several paid calls. The server checks too.
             raise api_client.ResearchAPIError("research_out_of_range")
         else:
-            with st.spinner("뉴스 리서치 응답을 기다리고 있습니다…"):
-                result = api_client.post_research(**pending)
+            result = research_with_progress(pending)
             outcome["result"] = result
             if result.status == "complete":
                 st.session_state["research_last_success"] = {
@@ -225,7 +273,11 @@ if pending is not None:
 
 outcome = st.session_state["research_outcome"]
 if outcome is None:
-    st.info("질문과 기준일을 입력한 뒤 분석 실행을 눌러 주세요.")
+    st.info(
+        "질문과 기준일을 입력한 뒤 분석 실행을 눌러 주세요. "
+        "위의 '이런 질문은 어때요?'를 누르면 질문이 채워져요.",
+        icon=":material/forum:",
+    )
 else:
     with st.container(key="card-chat"):
         with st.chat_message("user"):

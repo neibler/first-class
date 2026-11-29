@@ -5,6 +5,7 @@ import streamlit as st
 from frontend.api_client import APIError
 from frontend.charts import asset_return, indicator_line
 from frontend.etf_choice import choose_etf
+from frontend.glossary import term
 from frontend.guide import INDICATOR_GUIDE, macd_example, rsi_example
 from frontend.insights_client import load_asset_history
 from frontend.ui import card, page_heading
@@ -16,9 +17,13 @@ def indicator_guide(item):
         st.caption(f"· {line}")
 
 
-def explain(what, example):
-    """Beginners first: what the chart is, then what today's value means."""
-    st.markdown(f"**이게 뭔가요?** {what}")
+def explain(what, example, word=None):
+    """Beginners first: what the chart is, then what today's value means.
+
+    `word` (a glossary term) is shown first with its hover meaning.
+    """
+    lead = f"{term(word)} · " if word else ""
+    st.markdown(f"**이게 뭔가요?** {lead}{what}", unsafe_allow_html=True)
     st.markdown(f"**지금은?** {example}")
 
 
@@ -57,13 +62,13 @@ if history:
         st.altair_chart(asset_return(rows), width="stretch")
     with card("price-rsi"):
         st.subheader(f"RSI · 현재 {rows[-1]['rsi']:.0f}")
-        explain(INDICATOR_GUIDE[0]["summary"], rsi_example(rows[-1]["rsi"]))
+        explain(INDICATOR_GUIDE[0]["summary"], rsi_example(rows[-1]["rsi"]), "RSI")
         st.altair_chart(
             indicator_line(rows, "rsi", "RSI", [30, 70], [0, 100]), width="stretch"
         )
         indicator_guide(INDICATOR_GUIDE[0])
     with card("price-macd"):
         st.subheader(f"MACD · 현재 {rows[-1]['macd']:+.2f}")
-        explain(INDICATOR_GUIDE[1]["summary"], macd_example(rows[-1]["macd"]))
+        explain(INDICATOR_GUIDE[1]["summary"], macd_example(rows[-1]["macd"]), "MACD")
         st.altair_chart(indicator_line(rows, "macd", "MACD", [0]), width="stretch")
         indicator_guide(INDICATOR_GUIDE[1])

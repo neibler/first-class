@@ -10,7 +10,7 @@ from frontend.correlation_client import load_correlations
 from frontend.etf_choice import choose_etf
 from frontend.relations_text import etf_label, mix_sentence
 from frontend.shap_explanations import ASSET_NAMES
-from frontend.ui import page_heading
+from frontend.ui import empty_state, page_heading, term_metric
 
 page_heading(
     "자산 관계 상세",
@@ -47,13 +47,11 @@ with st.container(key="relations-mix"):
         grid = None
     if grid and grid["portfolio"]:
         mix = grid["portfolio"]
-        st.metric(
+        term_metric(
+            st,
             "담긴 ETF끼리의 평균 관계",
+            "평균 관계",
             f"{mix['average_correlation']:+.2f}",
-            help=(
-                "AI가 지금 담은 ETF끼리 상관계수를 비중으로 평균한 값입니다. "
-                "낮을수록 서로 따로 움직여 섞은 효과가 큽니다."
-            ),
         )
         st.write(mix_sentence(mix["average_correlation"], mix["strength"]))
         st.caption(
@@ -62,11 +60,16 @@ with st.container(key="relations-mix"):
             + f" · 최근 {window}거래일"
         )
     elif grid:
-        st.info("두 개 이상의 ETF를 담고 있을 때 평균 관계를 보여 줍니다.")
+        empty_state(
+            "지금은 ETF를 하나만(또는 하나도) 담고 있어서 섞인 정도를 잴 수 없어요. "
+            "두 개 이상 담고 있을 때 평균 관계를 보여 드려요.",
+            icon="donut_large",
+            link=("app_pages/portfolio.py", "지금 포트폴리오 구성 보기", "pie_chart"),
+        )
     if grid:
         st.markdown("**ETF 관계 지도**")
         st.caption(
-            "빨강은 같이, 파랑은 반대로 움직였다는 뜻이에요. "
+            "보라는 같이, 초록은 반대로 움직였다는 뜻이에요. "
             f"{grid['window_start']} ~ {grid['date']} · "
             f"진하게 보이는 줄이 고른 {ticker}와 다른 ETF의 관계예요."
         )

@@ -5,7 +5,6 @@ from frontend.portfolio_sections import (
     moved_lines,
     plain_reason,
     risk_summary,
-    won,
 )
 
 
@@ -20,11 +19,6 @@ def test_risk_summary_is_one_line_in_any_combination():
     assert risk_summary("less", None) == "S&P500과 비교하면 덜 떨어졌어요."
     assert risk_summary(None, "more") == "S&P500과 비교하면 더 크게 오르내렸어요."
     assert risk_summary(None, None) is None
-
-
-def test_example_amount_is_rounded_for_reading():
-    assert won(0.0183) == "약 18만 원"
-    assert won(0.0005) == "약 5,000원"
 
 
 def test_market_comparison_bands():
@@ -55,13 +49,13 @@ def test_unknown_or_missing_reason_is_said_plainly():
 def test_two_names_per_line_then_a_count():
     lines = moved_lines(rows(("GLD", 30), ("SHY", -20), ("EFA", 10), ("현금", -20)))
     assert lines == [
-        "▲ **늘린 자산** 금(GLD), 미국 외 선진국 주식(EFA)",
-        "▼ **줄인 자산** 미국 단기국채(SHY), 현금",
+        ":red[▲] **늘린 자산** 금(GLD), 미국 외 선진국 주식(EFA)",
+        ":blue[▼] **줄인 자산** 미국 단기국채(SHY), 현금",
     ]
 
 
 def test_only_one_direction_and_no_change():
     assert moved_lines(rows(("SPY", 5), ("QQQ", 3), ("SMH", 1))) == [
-        "▲ **늘린 자산** 미국 대형주(SPY), 기술주(QQQ) 외 1개"
+        ":red[▲] **늘린 자산** 미국 대형주(SPY), 기술주(QQQ) 외 1개"
     ]
     assert moved_lines([]) == ["표시할 만큼 바뀐 자산은 없어요."]

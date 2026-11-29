@@ -31,6 +31,7 @@ frontend/app_pages/**
 frontend/assets/**
 !frontend/assets/theme.css
 !frontend/assets/flight.js
+!frontend/assets/theme_sync.js
 !frontend/fixtures/
 frontend/fixtures/**
 !frontend/fixtures/portfolio.json
@@ -81,6 +82,7 @@ backend/performance/**
 !frontend/portfolio_sections.py
 !frontend/etf_choice.py
 !frontend/relations_text.py
+!frontend/glossary.py
 !config/multi_model.json
 
 !shared/training_inputs.zip

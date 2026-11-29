@@ -1,4 +1,6 @@
-/* First Class light theme: white cards on a soft background, blue and mint accents. */
+/* First Class theme. Every color is a token here; ui.styles() swaps the token
+   block for dark mode and sets the menu accent. Korean market convention:
+   --fc-up (red) = 상승·이익, --fc-down (blue) = 하락·손실. */
 :root {
   --fc-blue: #2f6fed;
   --fc-mint: #19b8a6;
@@ -6,11 +8,22 @@
   --fc-muted: #5d6d84;
   --fc-line: #dbe3ee;
   --fc-card: #ffffff;
+  --fc-hover: #eef3fd;
+  --fc-up: #e0383e;
+  --fc-down: #2f6fed;
+  --fc-up-soft: #fff1f1;
+  --fc-down-soft: #eef4ff;
+  --fc-skeleton: #e8edf5;
+  --fc-shadow: rgba(27, 42, 65, 0.05);
+  --fc-accent: __ACCENT__;
 }
+__DARK_TOKENS__
 
 .stMainBlockContainer {
   max-width: 1240px;
-  padding-top: 1.4rem;
+  /* Room for Streamlit's top toolbar (⋮ menu), which otherwise covered the
+     "돌아가기" button at the top of detail pages. */
+  padding-top: 3.6rem;
   padding-bottom: 2rem;
 }
 
@@ -38,13 +51,13 @@
   color: var(--fc-muted);
 }
 
-/* Left rail and navigation. */
+/* Left rail and navigation. The current menu wears its own accent color. */
 .st-key-fc-rail {
   background: var(--fc-card);
   border: 1px solid var(--fc-line);
   border-radius: 16px;
   padding: 14px 12px;
-  box-shadow: 0 6px 20px rgba(27, 42, 65, 0.05);
+  box-shadow: 0 6px 20px var(--fc-shadow);
 }
 .st-key-fc-nav a {
   border-radius: 12px;
@@ -52,11 +65,11 @@
   color: var(--fc-muted);
 }
 .st-key-fc-nav a:hover {
-  background: #eef3fd;
+  background: var(--fc-hover);
 }
 .st-key-fc-nav .st-key-nav-__CURRENT_PAGE__ a {
-  background: #e7efff;
-  color: var(--fc-blue);
+  background: color-mix(in srgb, var(--fc-accent) 14%, transparent);
+  color: var(--fc-accent);
   font-weight: 700;
 }
 
@@ -66,10 +79,137 @@
   border: 1px solid var(--fc-line);
   border-radius: 16px;
   padding: 14px 18px;
-  box-shadow: 0 6px 20px rgba(27, 42, 65, 0.05);
+  box-shadow: 0 6px 20px var(--fc-shadow);
 }
 [class*="st-key-card-"] h3 {
   padding-top: 0;
+}
+
+/* Big-number card: tinted by the sign of the result (Korean convention). */
+.st-key-card-hero-up {
+  background: var(--fc-up-soft);
+  border-color: color-mix(in srgb, var(--fc-up) 35%, var(--fc-line));
+}
+.st-key-card-hero-down {
+  background: var(--fc-down-soft);
+  border-color: color-mix(in srgb, var(--fc-down) 35%, var(--fc-line));
+}
+.fc-hero-label {
+  color: var(--fc-muted);
+  font-size: 0.95rem;
+}
+/* AI 도우미 waiting steps: done ✓, current pulses, next greyed out. */
+.fc-steps {
+  list-style: none;
+  margin: 0.4rem 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.2rem;
+}
+.fc-step {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--fc-muted);
+}
+.fc-step-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  border: 2px solid var(--fc-line);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.fc-step-done { color: var(--fc-ink); }
+.fc-step-done .fc-step-mark {
+  background: var(--fc-accent);
+  border-color: var(--fc-accent);
+  color: #fff;
+}
+.fc-step-now { color: var(--fc-ink); font-weight: 700; }
+.fc-step-now .fc-step-mark {
+  border-color: var(--fc-accent);
+  color: var(--fc-accent);
+  animation: fc-step-pulse 1.2s ease-in-out infinite;
+}
+@keyframes fc-step-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--fc-accent) 45%, transparent); }
+  50% { box-shadow: 0 0 0 0.45rem color-mix(in srgb, var(--fc-accent) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fc-step-now .fc-step-mark { animation: none; }
+}
+.fc-step-note {
+  color: var(--fc-muted);
+  font-size: 0.85rem;
+}
+.fc-hero-period {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--fc-hover);
+  font-size: 0.85rem;
+}
+.fc-hero-number {
+  font-size: 2.6rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.fc-up {
+  color: var(--fc-up);
+}
+.fc-down {
+  color: var(--fc-down);
+}
+
+/* Glossary terms: accent dotted underline + a small ⓘ, plain meaning on hover. */
+.fc-term {
+  border-bottom: 1.5px dotted var(--fc-accent);
+  cursor: help;
+}
+.fc-term::after {
+  content: "ⓘ";
+  font-size: 0.75em;
+  margin-left: 2px;
+  color: var(--fc-accent);
+  vertical-align: super;
+}
+
+/* Metric label drawn by term_metric(): looks like Streamlit's own label. */
+.fc-metric-label {
+  font-size: 0.875rem;
+  color: var(--fc-muted);
+  margin-bottom: -0.6rem;
+}
+
+/* Loading skeleton shown while an API answer is on its way. */
+.fc-skeleton {
+  border-radius: 16px;
+  background: linear-gradient(
+    90deg,
+    var(--fc-skeleton) 25%,
+    var(--fc-card) 50%,
+    var(--fc-skeleton) 75%
+  );
+  background-size: 200% 100%;
+  animation: fc-shimmer 1.4s ease-in-out infinite;
+  margin-bottom: 12px;
+}
+@keyframes fc-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fc-skeleton {
+    animation: none;
+  }
 }
 
 /* Tighter vertical rhythm so more fits on one screen. */
@@ -80,37 +220,63 @@
   font-size: 1.55rem;
 }
 
-/* Page heading. */
+/* Page heading with the menu's accent band. */
 .st-key-page-heading {
   padding-bottom: 4px;
+  border-top: 4px solid var(--fc-accent);
+  padding-top: 10px;
 }
 .st-key-page-heading h1 {
   padding-top: 0;
 }
 
-/* Buttons that open a detail view, and the way back. */
-[class*="st-key-detail-"] a,
-[class*="st-key-back-"] a {
+/* Buttons that open a detail view. */
+[class*="st-key-detail-"] a {
   border: 1px solid var(--fc-line);
   border-radius: 12px;
   background: var(--fc-card);
   padding: 8px 14px;
-  color: var(--fc-blue);
+  color: var(--fc-accent);
   font-weight: 600;
 }
-[class*="st-key-detail-"] a:hover,
+[class*="st-key-detail-"] a:hover {
+  border-color: var(--fc-accent);
+  background: var(--fc-hover);
+}
+
+/* The way back: a clearly visible pill in the menu's color, above the heading. */
+[class*="st-key-back-"] {
+  margin-bottom: 4px;
+}
+[class*="st-key-back-"] a {
+  border: 1px solid color-mix(in srgb, var(--fc-accent) 45%, var(--fc-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fc-accent) 12%, var(--fc-card));
+  padding: 6px 16px 6px 12px;
+  color: var(--fc-accent);
+  font-weight: 700;
+}
 [class*="st-key-back-"] a:hover {
-  border-color: var(--fc-blue);
-  background: #f2f6ff;
+  background: color-mix(in srgb, var(--fc-accent) 22%, var(--fc-card));
+}
+
+/* Invisible theme watcher (theme_sync.js); takes no room on the page. */
+.st-key-fc-theme-sync {
+  position: absolute;
+  height: 0 !important;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .st-key-fc-footer {
   color: var(--fc-muted);
 }
+__BIG_TEXT__
 
 @media (max-width: 640px) {
   .stMainBlockContainer {
-    padding-top: 1.2rem;
+    padding-top: 3.4rem;
   }
   [class*="st-key-card-"] {
     padding: 16px;

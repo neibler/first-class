@@ -1,6 +1,8 @@
 export default function ({ data, parentElement }) {
   const root = parentElement.querySelector('.flight-root');
   const points = data.points;
+  root.classList.toggle('dark', Boolean(data.dark));
+  root.classList.toggle('big', Boolean(data.big));
   root.innerHTML = `
     <style>
       .flight-root {font:13px system-ui,sans-serif;color:#1b2a41;width:100%}
@@ -15,6 +17,16 @@ export default function ({ data, parentElement }) {
       svg:focus-visible {outline:2px solid #2f6fed;outline-offset:3px}
       svg text {paint-order:stroke;stroke:#ffffff;stroke-width:3px;stroke-linejoin:round}
       .readout {min-height:24px;color:#44546a;font-size:12px;padding-top:4px}
+      /* Dark theme (Python passes data.dark): CSS beats SVG presentation attributes. */
+      .flight-root.dark {color:#e4ebf5}
+      .dark button {background:#182131;color:#6d9bff;border-color:#2b3a52}
+      .dark button:hover {border-color:#6d9bff}
+      .dark svg text {stroke:#0f1622;fill:#9aabc0}
+      .dark svg line {stroke:#3a4a63}
+      .dark .readout {color:#b6c3d4}
+      /* 'big text' (data.big): larger text, the SVG itself stays sharp. */
+      .flight-root.big, .big .legend {font-size:15px}
+      .big svg {font-size:14px} .big .readout {font-size:14px}
     </style>
     <div class="toolbar"><div class="legend"><span>━ 포트폴리오</span>
       <span>┄ S&amp;P500 (SPY)</span></div><button type="button">▷ 비행 경로 재생</button></div>
