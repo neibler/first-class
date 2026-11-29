@@ -167,6 +167,7 @@ __DARK_TOKENS__
 
 /* Glossary terms: accent dotted underline + a small ⓘ, plain meaning on hover. */
 .fc-term {
+  position: relative;
   border-bottom: 1.5px dotted var(--fc-accent);
   cursor: help;
 }
@@ -176,6 +177,37 @@ __DARK_TOKENS__
   margin-left: 2px;
   color: var(--fc-accent);
   vertical-align: super;
+}
+.fc-term:focus-visible {
+  outline: 2px solid var(--fc-accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+/* The meaning box: opens on mouse hover, keyboard focus (Tab) and tap (a tap
+   focuses the term). Its text is in the page, so screen readers read it too. */
+.fc-tip {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 1000;
+  width: max-content;
+  max-width: min(20rem, 80vw);
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--fc-line);
+  border-radius: 10px;
+  background: var(--fc-card);
+  box-shadow: var(--fc-shadow);
+  color: var(--fc-ink);
+  font-size: 0.82rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  white-space: pre-line;
+}
+.fc-term:hover .fc-tip,
+.fc-term:focus .fc-tip {
+  display: block;
 }
 
 /* Metric label drawn by term_metric(): looks like Streamlit's own label. */

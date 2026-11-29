@@ -15,6 +15,8 @@ COPY shared/trained_models_manifest.json /app/shared/trained_models_manifest.jso
 COPY config/agent.yaml config/etf_news_map.yaml config/serving.json config/investment_ai.json config/multi_model.json /app/config/
 COPY backend/main.py backend/research_api.py backend/research_schemas.py backend/research_service.py backend/research_cache.py backend/insights_api.py /app/backend/
 ENV RESULTS_DIR=/runtime/results
+# /app is root-owned, so keep the research answer cache in appuser's home.
+ENV RESEARCH_CACHE_DIR=/home/appuser/research_cache
 USER appuser
 EXPOSE 8000
 CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]

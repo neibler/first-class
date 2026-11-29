@@ -8,9 +8,9 @@ from frontend.correlation_client import load_correlations
 from frontend.etf_choice import WINDOWS, choose_asset, choose_window
 from frontend.insights_client import load_asset_history
 from frontend.relations_text import (
+    apart_groups,
     conclusion,
     etf_label,
-    opposite_title,
     partners,
     top_partners,
 )
@@ -125,9 +125,12 @@ with card("relations"):
             if not same:
                 st.caption("뚜렷하게 같이 움직이는 ETF가 없어요.")
         with right:
-            st.markdown(f"**{opposite_title(opposite)}**")
-            for row in apart:
-                st.markdown(f"{etf_label(row['name'])} · {row['strength']}")
+            # Each row under its own direction: one negative row must not
+            # label a positive one as "반대로".
+            for title, rows in apart_groups(apart):
+                st.markdown(f"**{title}**")
+                for row in rows:
+                    st.markdown(f"{etf_label(row['name'])} · {row['strength']}")
         st.caption(f"최근 {WINDOWS[window]} 실제 가격 기준 · 다른 ETF와 비교")
     elif data:
         st.info(data["message"] or "비교할 ETF 관계가 없습니다.")

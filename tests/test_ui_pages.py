@@ -194,7 +194,8 @@ def test_risk_page_shows_only_portfolio_wide_risk(page):
     # 현재 낙폭 is an underlined glossary term inside that line.
     period = next(c.value for c in page.caption if c.value.startswith("평가 기간 전체"))
     assert period.startswith("평가 기간 전체(2026-01-01 ~ 2026-06-30) 기준 · ")
-    assert 'class="fc-term"' in period and ">현재 낙폭</span>만 마지막 날" in period
+    assert '>현재 낙폭<span class="fc-tip"' in period
+    assert "</span></span>만 마지막 날" in period
     assert "숫자 아래 회색 글씨는 S&P500" in period
     readings = [c.value for c in page.caption if c.value.startswith("👉")]
     # No sentences under the three main numbers; under VaR·CVaR only the
@@ -205,7 +206,9 @@ def test_risk_page_shows_only_portfolio_wide_risk(page):
     ]
     # The drawdown chart says whose drawdown it is ("하락폭" is an underlined term).
     assert any(
-        ">하락폭</span>은 내 돈이 가장 많았던 때보다" in c.value for c in page.caption
+        '>하락폭<span class="fc-tip"' in c.value
+        and "</span></span>은 내 돈이 가장 많았던 때보다" in c.value
+        for c in page.caption
     )
     # The underlined terms explain the numbers: no money examples, no ? help,
     # and VaR·CVaR are shown directly instead of folded away.
@@ -214,8 +217,8 @@ def test_risk_page_shows_only_portfolio_wide_risk(page):
     assert any(e.label == "계산 기준과 원자료 (검증용)" for e in page.expander)
     assert not any("VaR·CVaR" in e.label for e in page.expander)
     labels = " ".join(h.proto.body for h in page.get("html"))
-    assert 'class="fc-term"' in labels
-    assert "하루 예상 손실 · VaR 95%</span>" in labels
+    # Each term opens by keyboard or tap too (tabindex), not only by hover.
+    assert 'class="fc-term" tabindex="0">하루 예상 손실 · VaR 95%' in labels
 
 
 def test_gain_only_var_is_not_shown_as_a_loss(page, monkeypatch):
@@ -409,7 +412,8 @@ def test_price_story_and_price_detail_page(page, monkeypatch):
     assert not page.exception
     assert len(page.get("vega_lite_chart")) == 3
     titles = [h.value for h in page.subheader]
-    assert "RSI · 현재 49" in titles and "MACD · 현재 +1.30" in titles
+    # RSI title uses the same one decimal as the sentence under it.
+    assert "RSI · 현재 48.8" in titles and "MACD · 현재 +1.30" in titles
     captions = " ".join(c.value for c in page.caption)
     # Escaped so Markdown shows the dollar signs instead of a formula.
     assert "가격 \\$762.63 · 기간 첫날 \\$765.61" in captions
@@ -436,13 +440,16 @@ def test_price_story_and_price_detail_page(page, monkeypatch):
         (30, "30.0", "과매도"),
         (50, "50.0", "중립"),
         (69.9, "69.9", "중립"),
+        # Within 0.05 of a line: the zone follows the one-decimal value shown.
+        (69.97, "70.0", "과매수"),
+        (30.04, "30.0", "과매도"),
     ],
 )
 def test_rsi_example_never_shows_a_threshold_it_is_not_on(value, shown, word):
     from frontend.guide import rsi_example
 
     text = rsi_example(value)
-    # 69.9 must not read "70" while being called neutral.
+    # The number shown and the zone words always agree.
     assert text.startswith(f"현재 {shown}은(는)") and word in text
 
 

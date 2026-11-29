@@ -61,7 +61,8 @@ if history:
             )
         st.altair_chart(asset_return(rows), width="stretch")
     with card("price-rsi"):
-        st.subheader(f"RSI · 현재 {rows[-1]['rsi']:.0f}")
+        # Same one decimal as the sentence below, so "70" never sits over 중립.
+        st.subheader(f"RSI · 현재 {rows[-1]['rsi']:.1f}")
         explain(INDICATOR_GUIDE[0]["summary"], rsi_example(rows[-1]["rsi"]), "RSI")
         st.altair_chart(
             indicator_line(rows, "rsi", "RSI", [30, 70], [0, 100]), width="stretch"

@@ -59,6 +59,14 @@ with st.container(key="relations-mix"):
             + ", ".join(etf_label(t) for t in mix["holdings"])
             + f" · 최근 {window}거래일"
         )
+    elif grid and held is None:
+        # Holdings failed to load (said above); that is not "one ETF held".
+        st.info("보유 비중을 불러오지 못해 평균 관계를 보여 드릴 수 없어요.")
+    elif grid and len(held) >= 2:
+        st.info(
+            "담긴 ETF끼리의 상관 자료가 부족해 평균 관계를 계산하지 못했어요. "
+            "기간을 바꿔 보세요."
+        )
     elif grid:
         empty_state(
             "지금은 ETF를 하나만(또는 하나도) 담고 있어서 섞인 정도를 잴 수 없어요. "

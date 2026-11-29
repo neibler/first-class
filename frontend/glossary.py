@@ -99,9 +99,11 @@ TERMS = {
 
 
 def term(word, label=None):
-    """`word` with a dotted underline and its meaning on hover."""
+    """`word` with a dotted underline; its meaning opens on hover, Tab focus or
+    tap (tabindex makes it focusable). A `title` tooltip would reach mouse
+    users only, so the meaning is a real element that CSS shows (.fc-tip)."""
     meaning = TERMS[word]
     return (
-        f'<span class="fc-term" title="{escape(meaning, quote=True)}">'
-        f"{escape(label or word)}</span>"
+        f'<span class="fc-term" tabindex="0">{escape(label or word)}'
+        f'<span class="fc-tip" role="tooltip">{escape(meaning)}</span></span>'
     )

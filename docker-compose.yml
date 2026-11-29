@@ -52,7 +52,7 @@ services:
       - >-
         mkdir -p /research-cache && chown -R 10001:10001 /research-cache;
         if [ -f /source/chroma.sqlite3 ]; then
-        stamp=$$(stat -c %s-%Y /source/chroma.sqlite3);
+        stamp=$$(stat -c %s-%.9Y /source/chroma.sqlite3);
         if [ "$$(cat /news/chroma/.source 2>/dev/null)" != "$$stamp" ]; then
         echo "copying news DB"; rm -rf /news/chroma/* /news/chroma/.source;
         if ! cp -a /source/. /news/chroma/; then echo "news DB copy failed"; exit 1; fi;

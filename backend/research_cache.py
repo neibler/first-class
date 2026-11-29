@@ -89,17 +89,23 @@ class ResearchCache:
         vector = self._vector(question)
         if vector is None:
             return None
-        best, score = None, -1.0
-        for entry in self.store.get("index:" + bucket, []):
-            similarity = float(np.dot(vector, np.asarray(entry["vector"])))
-            if similarity > score:
-                best, score = entry, similarity
-        if best is None or score < self.threshold:
-            return None
-        found = self.store.get("answer:" + best["key"])
-        if found is None:
-            return None
-        return found["payload"], "similar", found["question"]
+        ranked = sorted(
+            (
+                (float(np.dot(vector, np.asarray(entry["vector"]))), entry)
+                for entry in self.store.get("index:" + bucket, [])
+            ),
+            key=lambda pair: pair[0],
+            reverse=True,
+        )
+        for score, entry in ranked:
+            if score < self.threshold:
+                break
+            # The index outlives single answers (renewed on every save), so the
+            # best match may have expired: fall through to the next live one.
+            found = self.store.get("answer:" + entry["key"])
+            if found is not None:
+                return found["payload"], "similar", found["question"]
+        return None
 
     def save(self, question: str, as_of: str, context: str, payload: dict) -> None:
         bucket = _digest(as_of, context)

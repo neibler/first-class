@@ -3,6 +3,7 @@
 import logging
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -70,7 +71,10 @@ def news_coverage(db_path: Path) -> tuple[str, str] | None:
     if cached is not None:
         return cached
     try:
-        with sqlite3.connect(f"{sqlite.as_uri()}?mode=ro", uri=True) as connection:
+        # closing(): sqlite3's own context manager only ends the transaction.
+        with closing(
+            sqlite3.connect(f"{sqlite.as_uri()}?mode=ro", uri=True)
+        ) as connection:
             low, high = connection.execute(
                 "SELECT min(int_value), max(int_value) FROM embedding_metadata "
                 "WHERE key = 'date_int' AND int_value IS NOT NULL"

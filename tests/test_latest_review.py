@@ -216,9 +216,15 @@ def test_correlation_error_keeps_footer_and_retry(monkeypatch):
         calls.append(a)
         raise APIError("test API unavailable")
 
+    def matrix_unavailable(*a, **k):
+        # Own stub, not counted in `calls`: only the analysis retry is checked.
+        raise APIError("test API unavailable")
+
     monkeypatch.setattr(correlation_client, "load_correlations", unavailable)
     # The holdings mix calls the matrix API; keep it off a running server too.
-    monkeypatch.setattr(correlation_client, "load_correlation_matrix", unavailable)
+    monkeypatch.setattr(
+        correlation_client, "load_correlation_matrix", matrix_unavailable
+    )
     monkeypatch.setattr(
         api_client,
         "get_health",
@@ -231,8 +237,9 @@ def test_correlation_error_keeps_footer_and_retry(monkeypatch):
     assert any("교육용 데모" in item.value for item in page.caption)
     assert page.button(key="refresh_health")
     assert page.error and not page.metric
+    before = len(calls)
     page.button(key="retry_correlation").click().run()
-    assert len(calls) >= 2 and not page.exception
+    assert len(calls) > before and not page.exception
 
 
 def test_empty_shap_summary_and_unmatched_replay_date(monkeypatch):

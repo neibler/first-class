@@ -49,14 +49,18 @@ INDICATOR_GUIDE = [
 
 
 def rsi_example(value):
-    """Today's RSI in words, with the same 30/70 lines the chart draws."""
+    """Today's RSI in words, with the same 30/70 lines the chart draws.
+
+    The zone is judged on the one-decimal value shown, so 69.97 ("70.0") reads
+    as 70 이상 and the number never contradicts the words.
+    """
+    value = round(value, 1)
     if value >= 70:
         zone = "70 이상이라 단기간에 많이 오른 '과매수' 쪽"
     elif value <= 30:
         zone = "30 이하라 단기간에 많이 내린 '과매도' 쪽"
     else:
         zone = "30~70 사이라 한쪽으로 크게 쏠리지 않은 중립 구간"
-    # One decimal so 69.9 is not shown as "70" while called neutral.
     return f"현재 {value:.1f}은(는) {zone}이에요."
 
 

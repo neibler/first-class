@@ -91,6 +91,7 @@ BIG_TEXT = """
 .stMainBlockContainer [data-testid="stCaptionContainer"],
 .stMainBlockContainer [data-testid="stWidgetLabel"] p,
 .stMainBlockContainer [data-testid="stMetricLabel"] p,
+.stMainBlockContainer .fc-metric-label,
 .stMainBlockContainer [data-testid="stAlertContentInfo"] p {
   font-size: 1.14rem;
   line-height: 1.6;
