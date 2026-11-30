@@ -380,3 +380,43 @@ assert '/research' in app.openapi()['paths']
         [sys.executable, "-c", script], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
+
+
+def stream_events(http, body):
+    response = http.post("/research/stream", json=body)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    return [json.loads(line) for line in response.text.splitlines() if line]
+
+
+def test_stream_sends_live_log_lines_then_the_same_result(offline):
+    events = stream_events(offline.http, BODY)
+    logs = [e["line"] for e in events if e["type"] == "log"]
+    assert [e["type"] for e in events[-1:]] == ["result"]
+    data = events[-1]["data"]
+    # Every line arrived before the result (live order may interleave).
+    assert sorted(logs) == sorted(data["log"])
+    assert data["status"] == "complete"
+    assert data["question"] == BODY["question"].strip()
+    assert "private" not in "\n".join(logs)
+
+
+def test_stream_failures_are_one_safe_error_event(offline):
+    request = httpx.Request("POST", "https://example.com")
+    offline.client.error = anthropic.APIConnectionError(message=SECRET, request=request)
+    events = stream_events(offline.http, BODY)
+    assert events[-1] == {
+        "type": "error",
+        "status": 502,
+        "code": "research_upstream_error",
+        "message": "외부 리서치 서비스 요청에 실패했습니다.",
+    }
+    assert SECRET not in json.dumps(events, ensure_ascii=False)
+
+
+def test_stream_invalid_input_is_the_same_safe_422(offline):
+    response = offline.http.post(
+        "/research/stream", json={"question": " ", "as_of": "2025-04-10"}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_research_request"

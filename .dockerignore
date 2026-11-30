@@ -32,6 +32,8 @@ frontend/assets/**
 !frontend/assets/theme.css
 !frontend/assets/flight.js
 !frontend/assets/theme_sync.js
+!frontend/assets/count_up.js
+!frontend/assets/weight_move.js
 !frontend/fixtures/
 frontend/fixtures/**
 !frontend/fixtures/portfolio.json

@@ -113,7 +113,7 @@ def service(tmp_path, monkeypatch):
     monkeypatch.setenv("NEWS_CHROMA_PATH", str(db))
     calls = []
 
-    def paid(request):
+    def paid(request, on_log=None):
         calls.append(request)
         return research_service.ResearchResponse.model_validate(
             {**PAYLOAD, "question": request.question}
@@ -150,7 +150,7 @@ def test_cache_failure_never_blocks_research(service, monkeypatch):
 
 
 def test_only_completed_answers_are_stored(service, monkeypatch):
-    def no_evidence(req):
+    def no_evidence(req, on_log=None):
         service.append(req)
         return research_service.ResearchResponse.model_validate(
             {

@@ -1,5 +1,6 @@
 """HTTP-only access to the API; no backend or model imports."""
 
+import json
 import os
 import re
 from datetime import date
@@ -155,24 +156,8 @@ def post_research(
             follow_redirects=False,
         )
         if response.status_code != 200:
-            code = (
-                "invalid_research_request"
-                if response.status_code == 422
-                else "http_error"
-            )
-            try:
-                body = response.json()
-                detail = body.get("detail") if isinstance(body, dict) else None
-                candidate = detail.get("code") if isinstance(detail, dict) else None
-                if isinstance(candidate, str) and candidate in RESEARCH_ERRORS:
-                    code = candidate
-            except ValueError:
-                pass
-            raise ResearchAPIError(code)
-        result = ResearchResult.model_validate(response.json())
-        if result.question != question or result.as_of.isoformat() != as_of:
-            raise ValueError("Research response does not match the request")
-        return result
+            raise ResearchAPIError(_research_error_code(response))
+        return _checked_result(response.json(), question, as_of)
     except httpx.TimeoutException:
         raise ResearchAPIError("client_timeout") from None
     except httpx.InvalidURL:
@@ -181,6 +166,75 @@ def post_research(
         raise ResearchAPIError("connection_failed") from None
     except (ValueError, ValidationError):
         raise ResearchAPIError("invalid_response") from None
+
+
+def stream_research(
+    question: str, as_of: str | None, refresh: bool = False, on_log=None
+) -> ResearchResult:
+    """Like post_research, but over POST /research/stream: `on_log(line)` gets
+    each server step summary the moment it finishes. The answer, checks and
+    error messages are the same as post_research; nothing is computed here.
+    """
+    question = question.strip()
+    body = {"question": question, "as_of": as_of}
+    if refresh:
+        body["refresh"] = True
+    try:
+        with httpx.stream(
+            "POST",
+            f"{get_api_base_url()}/research/stream",
+            json=body,
+            timeout=RESEARCH_TIMEOUT,
+            follow_redirects=False,
+        ) as response:
+            if response.status_code != 200:
+                response.read()
+                raise ResearchAPIError(_research_error_code(response))
+            for raw in response.iter_lines():
+                if not raw.strip():
+                    continue
+                event = json.loads(raw)
+                kind = event.get("type") if isinstance(event, dict) else None
+                if kind == "log":
+                    line = event.get("line")
+                    if on_log is not None and isinstance(line, str):
+                        on_log(line)
+                elif kind == "result":
+                    return _checked_result(event.get("data"), question, as_of)
+                elif kind == "error":
+                    code = event.get("code")
+                    known = isinstance(code, str) and code in RESEARCH_ERRORS
+                    raise ResearchAPIError(code if known else "http_error")
+            raise ValueError("The research stream ended without an answer")
+    except httpx.TimeoutException:
+        raise ResearchAPIError("client_timeout") from None
+    except httpx.InvalidURL:
+        raise ResearchAPIError("invalid_api_url") from None
+    except httpx.HTTPError:
+        raise ResearchAPIError("connection_failed") from None
+    except (ValueError, ValidationError):
+        raise ResearchAPIError("invalid_response") from None
+
+
+def _research_error_code(response) -> str:
+    """The server's error code when it is a known one, else a generic one."""
+    code = "invalid_research_request" if response.status_code == 422 else "http_error"
+    try:
+        body = response.json()
+        detail = body.get("detail") if isinstance(body, dict) else None
+        candidate = detail.get("code") if isinstance(detail, dict) else None
+        if isinstance(candidate, str) and candidate in RESEARCH_ERRORS:
+            code = candidate
+    except ValueError:
+        pass
+    return code
+
+
+def _checked_result(data, question: str, as_of: str | None) -> ResearchResult:
+    result = ResearchResult.model_validate(data)
+    if result.question != question or result.as_of.isoformat() != as_of:
+        raise ValueError("Research response does not match the request")
+    return result
 
 
 def get_research_coverage() -> tuple[date, date] | None:

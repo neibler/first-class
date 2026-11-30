@@ -1,7 +1,5 @@
 """Display the current outcome separately from one reusable session success."""
 
-import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import streamlit as st
@@ -29,55 +27,60 @@ STEP_NAMES = {
 }
 
 
-# Waiting screen: (seconds after sending, step). The server reports no live
-# progress, so steps advance on typical timings measured 2026-11-27 (DB open
-# + planner ~8s, search ~6s, grading ~15s, answer ~7s). The last step stays
-# until the answer arrives.
-PROGRESS_STEPS = [
-    (0, "질문 나누기"),
-    (8, "뉴스 찾기"),
-    (14, "관련 있는 뉴스 고르기"),
-    (28, "근거로 답 쓰기"),
-]
+# Waiting screen. The server streams each step's summary the moment it
+# finishes, so the steps follow the real work: a line from that role means
+# the work has reached this step (sub-queries run together, so search and
+# grading lines interleave; Analyst says when it starts writing).
+PROGRESS_STEPS = ["질문 나누기", "뉴스 찾기", "관련 있는 뉴스 고르기", "근거로 답 쓰기"]
+ROLE_STEP = {"Planner": 1, "Researcher": 2, "Verifier": 2, "Analyst": 3}
+LIVE_LINES = 5  # latest server lines shown under the steps
 
 
-def progress_html(current):
+def log_role(line):
+    """'Planner' from '[Planner] ...'; empty when the line has no role."""
+    return line[1 : line.find("]")] if line.startswith("[") and "]" in line else ""
+
+
+def progress_html(current, lines=()):
+    from html import escape
+
     items = []
-    for index, (_, name) in enumerate(PROGRESS_STEPS):
+    for index, name in enumerate(PROGRESS_STEPS):
         state = "done" if index < current else "now" if index == current else "next"
         mark = "✓" if state == "done" else str(index + 1)
         items.append(
             f'<li class="fc-step fc-step-{state}">'
             f'<span class="fc-step-mark">{mark}</span>{name}</li>'
         )
+    # Server text (search words come from the model): always escaped.
+    shown = [
+        line[line.find("]") + 1 :].strip() if log_role(line) else line
+        for line in list(lines)[-LIVE_LINES:]
+    ]
+    live = "".join(f"<li>{escape(text)}</li>" for text in shown)
     return (
         f'<ol class="fc-steps">{"".join(items)}</ol>'
-        '<div class="fc-step-note">보통 30초~1분 걸려요. '
-        "단계는 평소 걸리는 시간에 맞춰 보여 드려요.</div>"
+        '<div class="fc-step-note">보통 20초~1분 걸려요. '
+        "AI가 실제로 하고 있는 일을 그대로 보여 드려요.</div>"
+        + (f'<ul class="fc-live-log">{live}</ul>' if live else "")
     )
 
 
 def research_with_progress(request):
-    """Send the request in the background and show the steps meanwhile."""
+    """Ask the server and redraw the steps on every line it streams back."""
     holder = st.empty()
-    pool = ThreadPoolExecutor(max_workers=1)
+    seen, current = [], [0]
+    holder.html(progress_html(0))
+
+    def on_log(line):
+        seen.append(line)
+        current[0] = max(current[0], ROLE_STEP.get(log_role(line), 0))
+        holder.html(progress_html(current[0], seen))
+
     try:
-        future = pool.submit(api_client.post_research, **request)
-        started, shown = time.monotonic(), None
-        while not future.done():
-            elapsed = time.monotonic() - started
-            current = max(
-                i for i, (at, _) in enumerate(PROGRESS_STEPS) if elapsed >= at
-            )
-            if current != shown:  # redraw only on a new step: smooth pulse
-                holder.html(progress_html(current))
-                shown = current
-            time.sleep(0.3)
-        return future.result()
+        return api_client.stream_research(**request, on_log=on_log)
     finally:
         holder.empty()
-        # Leaving the page stops this script; never block on the request.
-        pool.shutdown(wait=False)
 
 
 def reasoning_steps(result):

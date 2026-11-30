@@ -115,7 +115,7 @@ def coverage() -> dict:
     return {"start": found[0], "end": found[1]}
 
 
-def _run(request: ResearchRequest) -> ResearchResponse:
+def _run(request: ResearchRequest, on_log=None) -> ResearchResponse:
     # Kept inside the request so the base API image works without RAG packages.
     try:
         from backend.news_research.settings import env_value, news_db_path
@@ -156,11 +156,15 @@ def _run(request: ResearchRequest) -> ResearchResponse:
         settings = agent.load_settings(ROOT / "config/agent.yaml")
         news_map = agent.load_settings(ROOT / "config/etf_news_map.yaml")
         search = agent.default_search(db_path, local_embeddings_only=True)
+        # Sub-queries run in parallel, but one Chroma search at a time (~1s
+        # each): the Claude calls are what overlap.
+        search_lock = threading.Lock()
 
         def bounded_search(query, k, **filters):
             _remaining(deadline)
             try:
-                result = search(query, k, **filters)
+                with search_lock:
+                    result = search(query, k, **filters)
             except vector_store.EmbeddingUnavailable:
                 raise
             except Exception:
@@ -180,6 +184,7 @@ def _run(request: ResearchRequest) -> ResearchResponse:
                 search=bounded_search,
                 settings=settings,
                 news_map=news_map,
+                emit=on_log,
             )
         _remaining(deadline)
         response = ResearchResponse.model_validate(result)
@@ -250,13 +255,14 @@ def _cached_answer(request: ResearchRequest, cache, context):
         return None
 
 
-def run_research(request: ResearchRequest) -> ResearchResponse:
+def run_research(request: ResearchRequest, on_log=None) -> ResearchResponse:
+    """`on_log(line)` receives each step summary as it happens (live view)."""
     cache, context = _cache_context()
     if cache and not request.refresh:
         hit = _cached_answer(request, cache, context)
         if hit is not None:
             return hit
-    response = _locked_research(request)
+    response = _locked_research(request, on_log)
     if cache and response.status == "complete":
         try:
             payload = response.model_dump(
@@ -268,13 +274,13 @@ def run_research(request: ResearchRequest) -> ResearchResponse:
     return response
 
 
-def _locked_research(request: ResearchRequest) -> ResearchResponse:
+def _locked_research(request: ResearchRequest, on_log=None) -> ResearchResponse:
     if not _research_lock.acquire(blocking=False):
         raise ResearchFailure(
             503, "research_busy", "리서치가 진행 중입니다. 완료 후 다시 요청하세요."
         )
     try:
-        return _run(request)
+        return _run(request, on_log)
     except ResearchFailure:
         raise
     except Exception:

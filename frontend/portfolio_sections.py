@@ -19,6 +19,8 @@ from frontend.investment_client import (
 from frontend.glossary import term
 from frontend.shap_explanations import ASSET_NAMES
 from frontend.ui import (
+    animation,
+    big_text,
     card,
     detail_link,
     down_color,
@@ -202,6 +204,25 @@ def why_changed(changes):
         st.markdown(f"💬 {plain_reason(event['reasons'])}")
         for line in moved_lines(rows):
             st.markdown(line)
+        if rows:
+            # Same rounded numbers as the table, drawn as bars that move from
+            # before to after (played once per date in a session).
+            animation("weight_move")(
+                data={
+                    "id": day,
+                    "rows": [
+                        {
+                            "label": weight_label(row["자산"]),
+                            "before": int(row["이전"][:-1]),
+                            "after": int(row["이후"][:-1]),
+                        }
+                        for row in rows
+                    ],
+                    "big": big_text(),
+                },
+                key="weight_move",
+                height="content",
+            )
         with st.expander("자세히 보기 · 날짜별 비중 표"):
             if rows:
                 st.dataframe(colored_changes(rows), hide_index=True, height="content")
@@ -246,6 +267,11 @@ def plain_reason(reasons):
     return " ".join(sentences) or "이날 조정 이유는 기록되지 않았어요."
 
 
+def weight_label(name):
+    """'금(GLD)' for an ETF, '현금' for cash."""
+    return name if name == "현금" else f"{ASSET_NAMES.get(name, name)}({name})"
+
+
 def moved_lines(rows):
     """'늘린 자산' / '줄인 자산' from the displayed table rows, largest first.
 
@@ -254,11 +280,8 @@ def moved_lines(rows):
     if not rows:
         return ["표시할 만큼 바뀐 자산은 없어요."]
 
-    def label(name):
-        return name if name == "현금" else f"{ASSET_NAMES.get(name, name)}({name})"
-
     def line(mark, title, names):
-        shown = ", ".join(label(n) for n in names[:MOVED_SHOWN])
+        shown = ", ".join(weight_label(n) for n in names[:MOVED_SHOWN])
         more = f" 외 {len(names) - MOVED_SHOWN}개" if len(names) > MOVED_SHOWN else ""
         return f"{mark} **{title}** {shown}{more}"
 
