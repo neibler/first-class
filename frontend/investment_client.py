@@ -72,6 +72,31 @@ def load_portfolio(observations=None):
     return data
 
 
+def load_next_plan():
+    """The AI's next-trading-day decision for the saved backtest account."""
+    data = _request("GET", "/next-plan")
+    try:
+        numbers = [
+            data["max_risk_score"],
+            data["risk_threshold"],
+            data["portfolio_weight_distance"],
+            data["distance_threshold"],
+            data["cash_weight"],
+            data["current_cash_weight"],
+            *data["target_weights"].values(),
+            *data["current_weights"].values(),
+        ]
+        if not all(math.isfinite(v) and 0 <= v <= 1 for v in numbers):
+            raise ValueError("Invalid next plan numbers")
+        if set(data["target_weights"]) != set(data["current_weights"]):
+            raise ValueError("Next plan assets mismatch")
+        if not isinstance(data["rebalance_reasons"], list) or data["is_order"]:
+            raise ValueError("Invalid next plan")
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise InvestmentAPIError("다음 계획 응답 형식이 올바르지 않습니다.") from exc
+    return data
+
+
 def create_inference_session():
     response = _request("POST", "/inference-sessions")
     token = response.get("session_token")

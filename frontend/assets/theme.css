@@ -232,6 +232,14 @@ __DARK_TOKENS__
 .fc-term:focus .fc-tip {
   display: block;
 }
+/* Streamlit greys captions with opacity 0.6, and opacity applies to every
+   child: the meaning box inside a caption showed the text and chart behind it.
+   Captions holding a term are greyed by colour instead, so the box stays a
+   solid card on the top layer and covers what is underneath. */
+[data-testid="stCaptionContainer"]:has(.fc-term) {
+  opacity: 1;
+  color: var(--fc-muted);
+}
 
 /* Metric label drawn by term_metric(): looks like Streamlit's own label. */
 .fc-metric-label {

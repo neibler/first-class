@@ -152,6 +152,27 @@ class BacktestResponse(Contract):
     safeguard_applied_to_benchmarks: bool
 
 
+class NextPlanResponse(Contract):
+    """The next-trading-day decision for the saved backtest account."""
+
+    schema_version: str
+    model_version: str
+    as_of: str
+    backtest_start_date: str
+    status: Literal["cash_safeguard", "hold_until_rebalance", "target_proposal"]
+    rebalance_reasons: list[str]
+    should_rebalance: bool
+    max_risk_score: float = Field(ge=0, le=1)
+    risk_threshold: float = Field(ge=0, le=1)
+    portfolio_weight_distance: float = Field(ge=0, le=1)
+    distance_threshold: float = Field(ge=0, le=1)
+    current_weights: dict[str, float]
+    current_cash_weight: float = Field(ge=0, le=1)
+    target_weights: dict[str, float]
+    cash_weight: float = Field(ge=0, le=1)
+    is_order: Literal[False] = False
+
+
 def create_app(run_dir=None):
     @asynccontextmanager
     async def lifespan(app):
@@ -239,6 +260,17 @@ def create_app(run_dir=None):
     ):
         try:
             return service().backtest(benchmark, observations)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/next-plan", response_model=NextPlanResponse)
+    def next_plan():
+        """The AI's next decision, continuing the saved backtest account
+        (read-only: no session, episode or order). Not a fresh-cash preview."""
+        from .next_plan import next_plan as plan
+
+        try:
+            return plan(service())
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 

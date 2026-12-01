@@ -29,6 +29,13 @@ def page(monkeypatch):
         "get_health",
         lambda: api_client.HealthStatus(status="ok", model_loaded=False),
     )
+    # Never the live API: with Docker running it would answer for real.
+    from frontend import investment_client
+
+    def no_plan():
+        raise investment_client.InvestmentAPIError("다음 계획 없음(테스트)")
+
+    monkeypatch.setattr(investment_client, "load_next_plan", no_plan)
     return AppTest.from_file("frontend/app.py", default_timeout=10).run()
 
 
@@ -114,7 +121,7 @@ def test_trades_page_shows_rebalancing_changes_from_the_api(page):
     text = " ".join(m.value for m in page.markdown)
     assert "💬 한 달에 한 번 하는 정기 점검일이라 비중을 다시 맞췄어요." in text
     assert "표시할 만큼 바뀐 자산은 없어요." in text
-    assert any(e.label == "오늘 새로 시작한다면? (참고용)" for e in page.expander)
+    assert not any(e.label == "오늘 새로 시작한다면? (참고용)" for e in page.expander)
 
 
 def test_report_answers_three_questions(page):
@@ -127,8 +134,8 @@ def test_report_answers_three_questions(page):
     ]
     text = " ".join(m.value for m in page.markdown)
     assert "**187일** 비중을 조정했어요" in text
-    # 13% against the market's 12.22% reads as about the same.
-    assert "S&P500과 **비슷한 정도로** 오르내렸어요" in text
+    # 13% against the market's 12.22%: plain size, no "about the same" band.
+    assert "S&P500보다 **더 크게** 오르내렸어요" in text
     assert "**+4.7%**" in text and "**+12.4%**" in text
     assert [m.label for m in page.metric] == [
         "비중을 조정한 날",
@@ -140,7 +147,7 @@ def test_report_answers_three_questions(page):
     assert page.metric[2].value == "원금의 19.7%"
     links = [link.label for link in page.get("page_link")][4:]
     assert links == [
-        "날짜별 사고판 내역 보기",
+        "날짜별 사고판 내역 · AI의 다음 계획 보기",
         "위험 지표 자세히 보기",
         "다른 전략과 자세히 비교하기",
         "차이가 통계적으로 의미 있는지 보기 (ANOVA)",
@@ -168,8 +175,8 @@ def test_risk_page_shows_only_portfolio_wide_risk(page):
         "최대 하락폭 · MDD",
         "현재 낙폭",
         "변동성 · 연환산",
-        "하루 예상 손실 · VaR 95%",
-        "나쁜 날 평균 손실 · CVaR 95%",
+        "나쁜 날 하루 손실 · VaR 95%",
+        "아주 나쁜 날 평균 손실 · CVaR 95%",
     ]
     assert page.metric[0].value.startswith("-")
     assert [m.value for m in page.metric[3:]] == ["-1.47%", "-1.87%"]
@@ -186,9 +193,10 @@ def test_risk_page_shows_only_portfolio_wide_risk(page):
     ]
     assert any("Safe-Guard 미작동" in s.value for s in page.success)
     assert len(page.get("vega_lite_chart")) == 1
-    # One short summary first (fixture: both about the same as the market).
+    # One short summary first, by plain size (fixture: both a little above the
+    # market; there is no "about the same" band any more).
     assert [i.value for i in page.info] == [
-        "S&P500과 비교하면 비슷하게 떨어지고, 비슷하게 오르내렸어요."
+        "S&P500과 비교하면 더 떨어지고, 더 크게 오르내렸어요."
     ]
     # The period stays visible in one line, since the portfolio page can differ.
     # 현재 낙폭 is an underlined glossary term inside that line.
@@ -201,8 +209,8 @@ def test_risk_page_shows_only_portfolio_wide_risk(page):
     # No sentences under the three main numbers; under VaR·CVaR only the
     # market comparison.
     assert readings == [
-        "👉 평소 나쁜 날의 손실이 S&P500과 비슷했어요.",
-        "👉 아주 나쁜 날의 손실은 S&P500과 비슷했어요.",
+        "👉 나쁜 날 하루 손실이 S&P500보다 컸어요.",
+        "👉 아주 나쁜 날 평균 손실은 S&P500보다 컸어요.",
     ]
     # The drawdown chart says whose drawdown it is ("하락폭" is an underlined term).
     assert any(
@@ -217,8 +225,10 @@ def test_risk_page_shows_only_portfolio_wide_risk(page):
     assert any(e.label == "계산 기준과 원자료 (검증용)" for e in page.expander)
     assert not any("VaR·CVaR" in e.label for e in page.expander)
     labels = " ".join(h.proto.body for h in page.get("html"))
-    # Each term opens by keyboard or tap too (tabindex), not only by hover.
-    assert 'class="fc-term" tabindex="0">하루 예상 손실 · VaR 95%' in labels
+    # Each term opens by keyboard or tap too (tabindex), not only by hover,
+    # and points at its own meaning box (aria-describedby → id).
+    assert 'class="fc-term" tabindex="0" aria-describedby="fc-tip-' in labels
+    assert ">나쁜 날 하루 손실 · VaR 95%<span" in labels
 
 
 def test_gain_only_var_is_not_shown_as_a_loss(page, monkeypatch):
@@ -772,3 +782,21 @@ def test_drawdown_chart_explains_daily_drawdown_not_mdd():
 
     assert TERMS["하락폭"] != TERMS["최대 하락폭"]
     assert "그날" in TERMS["하락폭"]
+
+
+def test_report_card_shows_the_next_plan_in_one_line(page, monkeypatch):
+    from frontend import investment_client
+
+    plan = {"status": "target_proposal", "rebalance_reasons": ["monthly"]}
+    monkeypatch.setattr(investment_client, "load_next_plan", lambda: plan)
+    page.switch_page("app_pages/report.py").run()
+    assert not page.exception
+    text = " ".join(m.value for m in page.markdown)
+    assert (
+        "**AI의 다음 계획** · 다음 거래일에 비중을 다시 나눌 거예요"
+        "(월간 정기 점검일이라서)." in text
+    )
+    plan.update(status="hold_until_rebalance", rebalance_reasons=["hold"])
+    page.run()
+    text = " ".join(m.value for m in page.markdown)
+    assert "**AI의 다음 계획** · 다음 거래일에는 사고팔지 않고" in text

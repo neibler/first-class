@@ -6,6 +6,7 @@ here is fixed, so nothing user-supplied reaches the HTML.
 """
 
 from html import escape
+from uuid import uuid4
 
 # Each meaning is three short lines: what it is, which way is good, an example.
 # The browser shows the line breaks in the hover box.
@@ -16,24 +17,24 @@ TERMS = {
         "예: 100만 원이 110만 원이 되면 +10%예요."
     ),
     "MDD": (
-        "최대 하락폭. 가장 많았던 때보다 가장 많이 줄어든 폭이에요.\n"
+        "기간 동안 내 돈이 가장 크게 떨어졌던 정도예요.\n"
         "0%에 가까울수록 좋아요.\n"
-        "예: 110만 원까지 갔다가 99만 원이 되면 −10%예요."
+        "예: 110만 원까지 늘었다가 99만 원까지 내려간 게 가장 컸다면 −10%예요."
     ),
     "최대 하락폭": (
-        "가장 많았던 때보다 가장 많이 줄어든 폭이에요.\n"
+        "기간 동안 내 돈이 가장 크게 떨어졌던 정도예요.\n"
         "0%에 가까울수록 좋아요.\n"
-        "예: 110만 원까지 갔다가 99만 원이 되면 −10%예요."
+        "예: 110만 원까지 늘었다가 99만 원까지 내려간 게 가장 컸다면 −10%예요."
     ),
     "하락폭": (
-        "그날, 그때까지 가장 많았던 때보다 줄어 있는 폭이에요.\n"
-        "0%면 그날이 최고 기록이라 좋아요.\n"
-        "예: 최고 110만 원, 그날 104.5만 원이면 −5%예요."
+        "내 돈이 가장 많았을 때보다 얼마나 줄어 있는지를 날마다 잰 값이에요.\n"
+        "0%면 그날 가장 많았던 기록을 다시 세운 거예요.\n"
+        "예: 가장 많았을 때 110만 원, 오늘 104.5만 원이면 −5%예요."
     ),
     "현재 낙폭": (
-        "마지막 날, 가장 많았던 때보다 줄어 있는 폭이에요.\n"
-        "0%면 최고 기록 그대로라 좋아요.\n"
-        "예: 최고 110만 원, 지금 99만 원이면 −10%예요."
+        "마지막 날 내 돈이 가장 많았을 때보다 얼마나 줄어 있는지예요.\n"
+        "0%면 가장 많았던 기록 그대로라 좋아요.\n"
+        "예: 가장 많았을 때 110만 원, 지금 99만 원이면 −10%예요."
     ),
     "변동성": (
         "수익률이 1년 동안 얼마나 크게 오르내렸는지예요.\n"
@@ -46,14 +47,14 @@ TERMS = {
         "예: 수익이 같다면 덜 출렁인 쪽의 값이 더 높아요."
     ),
     "VaR": (
-        "평소 나쁜 날(20일 중 하루 정도) 하루에 잃은 정도예요.\n"
+        "나쁜 날 하루에 잃은 크기예요. 20일 중 19일은 이보다 덜 잃었어요.\n"
         "작을수록 좋아요.\n"
-        "예: −2%면 1,000만 원에서 하루 약 20만 원이에요."
+        "예: −2%면 1,000만 원 기준 나쁜 날 하루 약 20만 원이에요."
     ),
     "CVaR": (
-        "VaR보다 더 나쁜 날들에 평균 잃은 정도예요.\n"
+        "가장 나쁜 날들(20일 중 1일꼴)에 하루 평균 잃은 크기예요.\n"
         "작을수록 좋아요.\n"
-        "예: −3%면 1,000만 원에서 하루 평균 약 30만 원이에요."
+        "예: −3%면 1,000만 원 기준 그런 날 하루 평균 약 30만 원이에요."
     ),
     "RSI": (
         "최근 오른 힘과 내린 힘을 0~100으로 나타낸 값이에요.\n"
@@ -106,9 +107,17 @@ TERMS = {
 def term(word, label=None):
     """`word` with a dotted underline; its meaning opens on hover, Tab focus or
     tap (tabindex makes it focusable). A `title` tooltip would reach mouse
-    users only, so the meaning is a real element that CSS shows (.fc-tip)."""
+    users only, so the meaning is a real element that CSS shows (.fc-tip).
+
+    The term points at its box with aria-describedby, so a screen reader reads
+    the meaning when the term gets focus. Each box gets its own id: the same
+    word can appear twice on one page.
+    """
     meaning = TERMS[word]
+    tip_id = f"fc-tip-{uuid4().hex[:10]}"
     return (
-        f'<span class="fc-term" tabindex="0">{escape(label or word)}'
-        f'<span class="fc-tip" role="tooltip">{escape(meaning)}</span></span>'
+        f'<span class="fc-term" tabindex="0" aria-describedby="{tip_id}">'
+        f"{escape(label or word)}"
+        f'<span class="fc-tip" id="{tip_id}" role="tooltip">{escape(meaning)}'
+        "</span></span>"
     )
