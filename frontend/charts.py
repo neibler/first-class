@@ -343,19 +343,49 @@ def _date_axis():
     )
 
 
+def with_zero_crossings(rows):
+    """The fill points: each day plus a 0% point where the line crosses zero
+    between two days, so the red and blue fills meet the line exactly there.
+
+    Drawing only (a straight line between two server points), not analysis.
+    """
+    from datetime import datetime, timezone
+
+    def seconds(day):
+        return datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()
+
+    points = []
+    for before, row in zip([None, *rows], rows):
+        a = before["cumulative_return"] if before else None
+        b = row["cumulative_return"]
+        if a is not None and b is not None and a * b < 0:
+            start = seconds(before["date"])
+            at = start + (seconds(row["date"]) - start) * a / (a - b)
+            crossing = datetime.fromtimestamp(at, timezone.utc)
+            points.append(
+                {
+                    "date": crossing.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "cumulative_return": 0.0,
+                }
+            )
+        points.append({"date": row["date"], "cumulative_return": b})
+    return points
+
+
 def asset_return(rows):
     """Cumulative return of one ETF from the server; starts at 0%.
 
     Korean convention: the area above 0% (이익) is red, below 0% (손실) blue.
     """
-    base = alt.Chart(alt.Data(values=rows)).transform_calculate(
+    base = alt.Chart(alt.Data(values=rows))
+    fills = alt.Chart(alt.Data(values=with_zero_crossings(rows))).transform_calculate(
         gain="max(datum.cumulative_return, 0)",
         loss="min(datum.cumulative_return, 0)",
     )
-    gain = base.mark_area(color=up_color(), opacity=0.22).encode(
+    gain = fills.mark_area(color=up_color(), opacity=0.22).encode(
         x=_date_axis(), y=alt.Y("gain:Q"), y2=alt.datum(0)
     )
-    loss = base.mark_area(color=down_color(), opacity=0.22).encode(
+    loss = fills.mark_area(color=down_color(), opacity=0.22).encode(
         x=_date_axis(), y=alt.Y("loss:Q"), y2=alt.datum(0)
     )
     line = base.mark_line(color=ink(), strokeWidth=1.6).encode(

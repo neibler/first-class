@@ -745,3 +745,30 @@ def test_chart_tooltips_show_the_date_as_received():
         ]
         dates = [t for t in tooltips if t["field"] == "date"]
         assert dates and all(t["type"] == "nominal" for t in dates)
+
+
+def test_return_fills_meet_the_line_where_it_crosses_zero():
+    """+10% then -10%: the line is 0% halfway, so both fills get a 0% point
+    there; same-sign days get none, and the server rows are unchanged."""
+    from frontend.charts import with_zero_crossings
+
+    rows = [
+        {"date": "2025-01-01", "cumulative_return": 0.10},
+        {"date": "2025-01-03", "cumulative_return": -0.10},
+        {"date": "2025-01-04", "cumulative_return": -0.05},
+    ]
+    points = with_zero_crossings(rows)
+    assert points == [
+        {"date": "2025-01-01", "cumulative_return": 0.10},
+        {"date": "2025-01-02T00:00:00Z", "cumulative_return": 0.0},
+        {"date": "2025-01-03", "cumulative_return": -0.10},
+        {"date": "2025-01-04", "cumulative_return": -0.05},
+    ]
+    assert len(rows) == 3
+
+
+def test_drawdown_chart_explains_daily_drawdown_not_mdd():
+    from frontend.glossary import TERMS
+
+    assert TERMS["하락폭"] != TERMS["최대 하락폭"]
+    assert "그날" in TERMS["하락폭"]

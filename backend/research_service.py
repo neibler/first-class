@@ -161,16 +161,25 @@ def _run(request: ResearchRequest, on_log=None) -> ResearchResponse:
         search_lock = threading.Lock()
 
         def bounded_search(query, k, **filters):
-            _remaining(deadline)
-            try:
-                with search_lock:
-                    result = search(query, k, **filters)
-            except vector_store.EmbeddingUnavailable:
-                raise
-            except Exception:
+            # Waiting for another sub-query's search counts against the budget,
+            # and the budget is checked again once the lock is ours.
+            if not search_lock.acquire(timeout=_remaining(deadline)):
+                _remaining(deadline)
                 raise ResearchFailure(
-                    503, "research_db_unavailable", "리서치 DB 검색에 실패했습니다."
-                ) from None
+                    504, "research_timeout", "리서치 시간이 초과됐습니다."
+                )
+            try:
+                _remaining(deadline)
+                try:
+                    result = search(query, k, **filters)
+                except vector_store.EmbeddingUnavailable:
+                    raise
+                except Exception:
+                    raise ResearchFailure(
+                        503, "research_db_unavailable", "리서치 DB 검색에 실패했습니다."
+                    ) from None
+            finally:
+                search_lock.release()
             _remaining(deadline)
             return result
 

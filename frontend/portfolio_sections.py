@@ -522,7 +522,7 @@ def portfolio_risk(data):
     with card("drawdown"):
         st.subheader("하락폭 추이")
         st.caption(
-            f"{term('최대 하락폭', '하락폭')}은 내 돈이 가장 많았던 때보다 "
+            f"{term('하락폭')}은 내 돈이 가장 많았던 때보다 "
             "그날 얼마나 줄어 있었는지예요.",
             unsafe_allow_html=True,
         )
