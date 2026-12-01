@@ -8,7 +8,7 @@ from frontend.charts import force_plot
 from frontend.shap_client import load_model_shap
 from frontend.etf_choice import choose_asset
 from frontend.shap_explanations import ASSET_NAMES
-from frontend.ui import card, keep_choice, page_heading
+from frontend.ui import card, keep_choice, page_heading, term_metric
 from frontend.shap_explanations import group_shap_features, category_totals
 
 from frontend.shap_presentation import decision_direction, select_factors, compact_state
@@ -33,7 +33,8 @@ if ticker is None:
     # showing another ETF.
     st.info(
         f"{st.session_state.get('etf_choice')}의 AI 판단 기록이 없습니다. "
-        "위에서 기록이 있는 ETF를 고르면 판단 근거를 볼 수 있습니다."
+        "위에서 기록이 있는 ETF를 고르면 판단 근거를 볼 수 있습니다.",
+        icon=":material/hourglass_empty:",
     )
     st.stop()
 records = data["assets"][ticker]["decisions"]
@@ -49,12 +50,11 @@ date = b.selectbox(
     "결정일",
     dates,
     key="shap_date",
-    # explain_bundle samples a few executed decisions evenly (np.linspace), so the
-    # saved dates are not a fixed calendar frequency.
-    help=(
-        "AI 판단 기록은 평가 기간의 거래 결정 중 일부 날짜만 고르게 뽑아 저장합니다. "
-        "처음에는 가장 최근 날짜가 선택됩니다."
-    ),
+)
+# explain_bundle samples a few executed decisions evenly (np.linspace), so the
+# saved dates are not a fixed calendar frequency.
+b.caption(
+    "판단 기록은 평가 기간 중 일부 날짜만 고르게 저장돼요. 처음엔 가장 최근 날짜예요."
 )
 st.session_state["shap_date_choice"] = date
 row = next(r for r in records if r["date"] == date)
@@ -84,11 +84,7 @@ with card("shap-summary"):
     start, moved, end = st.columns(3)
     # SHAP's base value is the model output at the averaged training input
     # (model_shap.py background), not an average of past allocations.
-    start.metric(
-        "기준 비중",
-        f"{base:.1%}",
-        help="학습 기간 입력값의 평균을 넣었을 때 AI가 주는 비중(설명의 출발점)",
-    )
+    term_metric(start, "기준 비중", "기준 비중", f"{base:.1%}")
     moved.metric("신호들의 효과", f"{(final - base) * 100:+.1f}%p")
     end.metric("AI 목표 비중", f"{final:.1%}")
     if not any(row["shap_values"]):

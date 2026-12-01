@@ -58,9 +58,184 @@ def menu_of(slug):
     return DETAILS[slug][2] if slug in DETAILS else slug
 
 
+# Each menu has its own accent, so the user always knows where they are. These are
+# chrome colors only; up/down data colors are --fc-up (red) / --fc-down (blue).
+MENU_ACCENTS = {
+    "portfolio": "#2b8fd6",
+    "correlation": "#14a394",
+    "report": "#4a55c8",
+    "research": "#8a5cf0",
+}
+# Always shipped: theme_sync.js sets data-fc-theme on <html> in the browser, so the
+# dark colors apply the moment the theme changes, even without a rerun.
+DARK_TOKENS = """
+:root[data-fc-theme="dark"] {
+  --fc-ink: #e4ebf5;
+  --fc-muted: #9aabc0;
+  --fc-line: #2b3a52;
+  --fc-card: #182131;
+  --fc-hover: #22304a;
+  --fc-up: #ff6b6f;
+  --fc-down: #6d9bff;
+  --fc-up-soft: #3a1f26;
+  --fc-down-soft: #1b2a47;
+  --fc-skeleton: #22304a;
+  --fc-shadow: rgba(0, 0, 0, 0.25);
+}
+"""
+# "Big text" toggle: larger type only. Zooming the whole page blurred charts
+# (drawn as bitmaps), so text grows here and charts draw larger labels instead.
+BIG_TEXT = """
+.stMainBlockContainer [data-testid="stMarkdownContainer"] p,
+.stMainBlockContainer [data-testid="stMarkdownContainer"] li,
+.stMainBlockContainer [data-testid="stCaptionContainer"],
+.stMainBlockContainer [data-testid="stWidgetLabel"] p,
+.stMainBlockContainer [data-testid="stMetricLabel"] p,
+.stMainBlockContainer .fc-metric-label,
+.stMainBlockContainer [data-testid="stAlertContentInfo"] p {
+  font-size: 1.14rem;
+  line-height: 1.6;
+}
+.stMainBlockContainer [data-testid="stMetricValue"] { font-size: 1.85rem; }
+.stMainBlockContainer h1 { font-size: 2.05rem; }
+.stMainBlockContainer h3 { font-size: 1.3rem; }
+.fc-hero-number { font-size: 3rem; }
+/* The left menu is narrow: keep it at its normal size so labels do not wrap. */
+.st-key-fc-rail [data-testid="stMarkdownContainer"] p,
+.st-key-fc-rail [data-testid="stCaptionContainer"],
+.st-key-fc-rail [data-testid="stWidgetLabel"] p {
+  font-size: 14px;
+  line-height: 1.4;
+}
+"""
+
+
+def big_text():
+    return bool(st.session_state.get("big_text"))
+
+
+def dark_mode():
+    """Whether Streamlit is showing its dark theme (system or settings menu).
+
+    The browser's report (theme_sync) wins: a switch in the settings menu does
+    not rerun the app, so st.context alone can stay on the old theme.
+    """
+    reported = st.session_state.get("fc_theme_mode")
+    if reported in ("dark", "light"):
+        return reported == "dark"
+    try:
+        return st.context.theme.type == "dark"
+    except AttributeError:
+        return False
+
+
+def sync_theme(component):
+    """Mount the invisible theme watcher and remember what the browser shows."""
+    current = "dark" if dark_mode() else "light"
+    result = component(
+        data={"mode": current},
+        key="fc_theme_sync",
+        default={"mode": current},
+        on_mode_change=lambda: None,
+    )
+    mode = getattr(result, "mode", None)
+    if mode in ("dark", "light"):
+        st.session_state["fc_theme_mode"] = mode
+
+
+def up_color():
+    return "#ff6b6f" if dark_mode() else "#e0383e"
+
+
+def down_color():
+    return "#6d9bff" if dark_mode() else "#2f6fed"
+
+
 def styles(slug):
-    css = (ASSETS / "theme.css").read_text(encoding="utf-8")
-    st.html("<style>" + css.replace("__CURRENT_PAGE__", menu_of(slug)) + "</style>")
+    menu = menu_of(slug)
+    css = (
+        (ASSETS / "theme.css")
+        .read_text(encoding="utf-8")
+        .replace("__CURRENT_PAGE__", menu)
+        .replace("__ACCENT__", MENU_ACCENTS.get(menu, "#2f6fed"))
+        .replace("__DARK_TOKENS__", DARK_TOKENS)
+        .replace("__BIG_TEXT__", BIG_TEXT if big_text() else "")
+    )
+    st.html("<style>" + css + "</style>")
+
+
+def text_size_toggle():
+    """Left-rail switch for larger text; remembered for the session. No ? help:
+    the label says what it does."""
+    st.toggle("글씨 크게", key="big_text")
+
+
+def animation(name):
+    """CCv2 component from assets/<name>.js (root element `.<name>-root`).
+
+    Registered on every run, like the flight path: AppTest creates separate
+    runtimes and each needs its own registration. Animations can be replayed
+    and show the final state at once when the OS asks for reduced motion.
+    """
+    return st.components.v2.component(
+        name,
+        html=f'<div class="{name}-root"></div>',
+        js=(ASSETS / f"{name}.js").read_text(encoding="utf-8"),
+    )
+
+
+def hero_number(label, value, compare=None, period=None):
+    """One big result number, tinted red (이익) or blue (손실) by its sign.
+
+    `period` (e.g. "2025-05-28 ~ 2026-09-30") sits next to the label as a chip.
+    The number counts up from 0% whenever the page shows it; a click replays it.
+    """
+    from html import escape
+
+    side = "up" if value >= 0 else "down"
+    chip = f'<span class="fc-hero-period">{escape(period)}</span>' if period else ""
+    with st.container(key=f"card-hero-{side}"):
+        st.html(f'<div class="fc-hero-label">{escape(label)}{chip}</div>')
+        animation("count_up")(
+            data={"value": value, "big": big_text()},
+            key="hero_count_up",
+            height="content",
+        )
+        if compare:
+            st.caption(compare)
+
+
+def term_metric(where, label, word, value, **kwargs):
+    """st.metric whose label is a glossary term (dotted underline, meaning on
+    hover) instead of a separate ? icon. The metric keeps its own label for
+    screen readers and tests; only the visible label is replaced."""
+    from frontend.glossary import term
+
+    where.html(f'<div class="fc-metric-label">{term(word, label)}</div>')
+    where.metric(label, value, label_visibility="collapsed", **kwargs)
+
+
+def skeleton(rows=2, height=140):
+    """Grey placeholder boxes while an API answer loads; call .empty() after."""
+    holder = st.empty()
+    holder.html(
+        "".join(
+            f'<div class="fc-skeleton" style="height:{height}px"></div>'
+            for _ in range(rows)
+        )
+    )
+    return holder
+
+
+def empty_state(message, icon="info", link=None):
+    """A friendly 'nothing here yet' note with an icon and an optional next step.
+
+    `link` is (page path, label, icon name) for the button that helps next.
+    """
+    st.info(message, icon=f":material/{icon}:")
+    if link:
+        page, label, link_icon = link
+        st.page_link(page, label=label, icon=f":material/{link_icon}:")
 
 
 def brand():

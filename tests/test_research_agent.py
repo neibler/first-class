@@ -366,3 +366,43 @@ def test_cli_missing_db_exits_without_traceback_or_creating_database(tmp_path):
     assert "DB 경로와 데이터 준비 상태를 확인하세요." in result.stdout
     assert "Traceback" not in result.stderr
     assert not missing_db.exists()
+
+
+def test_sub_queries_are_graded_at_the_same_time_and_emit_live_lines(settings):
+    """Three graders must meet at a barrier: run one by one, they would time out."""
+    import threading
+
+    meet = threading.Barrier(3, timeout=10)
+    planner = {
+        "goal": "점검",
+        "focus_etfs": [],
+        "queries": [
+            {"query": f"good query {n}", "etf": "", "lookback_days": 0}
+            for n in range(3)
+        ],
+    }
+    analyst = {"answer": "근거 [1].", "risk_tags": []}
+
+    class Meeting(FakeLLM):
+        def json(self, role, system, user, schema):
+            if role == "grader":
+                meet.wait()
+            return super().json(role, system, user, schema)
+
+    llm = Meeting(planner, analyst=analyst)
+    search = FakeSearch(lambda q, f: [_hit(q[-1], f"good: {q}")])
+    lines = []
+    result = ra.research(
+        "질문",
+        "2025-04-10",
+        llm=llm,
+        search=search,
+        settings=settings,
+        emit=lines.append,
+    )
+    assert result["status"] == "complete"
+    assert sorted(lines) == sorted(result["log"])  # live order interleaves
+    assert {f"(검색 {n}/3)" for n in (1, 2, 3)} <= {
+        line[line.rfind("(") :] for line in lines if line.startswith("[Verifier]")
+    }
+    assert any(line.startswith("[Analyst] 근거 3건으로 답 작성 시작") for line in lines)

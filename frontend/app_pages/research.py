@@ -27,6 +27,62 @@ STEP_NAMES = {
 }
 
 
+# Waiting screen. The server streams each step's summary the moment it
+# finishes, so the steps follow the real work: a line from that role means
+# the work has reached this step (sub-queries run together, so search and
+# grading lines interleave; Analyst says when it starts writing).
+PROGRESS_STEPS = ["질문 나누기", "뉴스 찾기", "관련 있는 뉴스 고르기", "근거로 답 쓰기"]
+ROLE_STEP = {"Planner": 1, "Researcher": 2, "Verifier": 2, "Analyst": 3}
+LIVE_LINES = 5  # latest server lines shown under the steps
+
+
+def log_role(line):
+    """'Planner' from '[Planner] ...'; empty when the line has no role."""
+    return line[1 : line.find("]")] if line.startswith("[") and "]" in line else ""
+
+
+def progress_html(current, lines=()):
+    from html import escape
+
+    items = []
+    for index, name in enumerate(PROGRESS_STEPS):
+        state = "done" if index < current else "now" if index == current else "next"
+        mark = "✓" if state == "done" else str(index + 1)
+        items.append(
+            f'<li class="fc-step fc-step-{state}">'
+            f'<span class="fc-step-mark">{mark}</span>{name}</li>'
+        )
+    # Server text (search words come from the model): always escaped.
+    shown = [
+        line[line.find("]") + 1 :].strip() if log_role(line) else line
+        for line in list(lines)[-LIVE_LINES:]
+    ]
+    live = "".join(f"<li>{escape(text)}</li>" for text in shown)
+    return (
+        f'<ol class="fc-steps">{"".join(items)}</ol>'
+        '<div class="fc-step-note">보통 20초~1분 걸려요. '
+        "AI가 실제로 하고 있는 일을 그대로 보여 드려요.</div>"
+        + (f'<ul class="fc-live-log">{live}</ul>' if live else "")
+    )
+
+
+def research_with_progress(request):
+    """Ask the server and redraw the steps on every line it streams back."""
+    holder = st.empty()
+    seen, current = [], [0]
+    holder.html(progress_html(0))
+
+    def on_log(line):
+        seen.append(line)
+        current[0] = max(current[0], ROLE_STEP.get(log_role(line), 0))
+        holder.html(progress_html(current[0], seen))
+
+    try:
+        return api_client.stream_research(**request, on_log=on_log)
+    finally:
+        holder.empty()
+
+
 def reasoning_steps(result):
     """The server's plan and step log, grouped by step. Nothing is recomputed."""
     with st.expander("AI가 답을 찾은 과정 보기"):
@@ -161,7 +217,9 @@ with st.container(key="card-request"):
             max_chars=2000,
             key="research_question",
             persist_state="session",
-            help="앞뒤 공백을 정리해 전송합니다. 최종 입력 검증은 API가 수행합니다.",
+        )
+        st.caption(
+            "앞뒤 공백은 정리해서 보내고, 입력이 맞는지는 서버가 한 번 더 확인해요."
         )
         selected_date = st.date_input(
             "기준일",
@@ -173,7 +231,6 @@ with st.container(key="card-request"):
             format="YYYY-MM-DD",
             key="research_date",
             persist_state="session",
-            help="선택한 날짜까지의 뉴스를 검색합니다.",
         )
         st.form_submit_button(
             "분석 실행",
@@ -186,11 +243,6 @@ with st.container(key="card-request"):
             f"선택한 기준일이 뉴스 DB 자료 범위({coverage[0]:%Y-%m-%d} ~ "
             f"{coverage[1]:%Y-%m-%d}) 밖이라 분석하지 않습니다."
         )
-    st.caption(
-        "버튼을 누를 때만 처리합니다. 마지막 성공 결과와 질문·기준일이 같으면 현재 세션에서 재사용합니다. "
-        "응답 대기 제한은 120초입니다. 처리 중 재클릭은 즉시 전달되지 않을 수 있으며, "
-        "재클릭·대기 종료·페이지 이동은 서버 분석 취소나 재시작을 보장하지 않습니다."
-    )
 
 pending = st.session_state.pop("research_pending", None)
 if pending is not None:
@@ -209,8 +261,7 @@ if pending is not None:
             # "no evidence" after several paid calls. The server checks too.
             raise api_client.ResearchAPIError("research_out_of_range")
         else:
-            with st.spinner("뉴스 리서치 응답을 기다리고 있습니다…"):
-                result = api_client.post_research(**pending)
+            result = research_with_progress(pending)
             outcome["result"] = result
             if result.status == "complete":
                 st.session_state["research_last_success"] = {
@@ -225,7 +276,11 @@ if pending is not None:
 
 outcome = st.session_state["research_outcome"]
 if outcome is None:
-    st.info("질문과 기준일을 입력한 뒤 분석 실행을 눌러 주세요.")
+    st.info(
+        "질문과 기준일을 입력한 뒤 분석 실행을 눌러 주세요. "
+        "위의 '이런 질문은 어때요?'를 누르면 질문이 채워져요.",
+        icon=":material/forum:",
+    )
 else:
     with st.container(key="card-chat"):
         with st.chat_message("user"):

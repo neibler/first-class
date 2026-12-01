@@ -162,6 +162,12 @@ def test_api_parameters_and_errors(market, monkeypatch):
     assert error.value.status_code == 503
 
 
+def _matrix_unavailable(*args, **kwargs):
+    from frontend.api_client import APIError
+
+    raise APIError("test: matrix unavailable")
+
+
 def test_correlation_ui_has_real_payload_and_details(market, monkeypatch):
     from streamlit.testing.v1 import AppTest
     from frontend import correlation_client
@@ -170,6 +176,11 @@ def test_correlation_ui_has_real_payload_and_details(market, monkeypatch):
         correlation_client,
         "load_correlations",
         lambda ticker, window: analyze_correlations(market, ticker, window),
+    )
+    # The holdings mix above the analysis calls the real API otherwise; keep the
+    # test independent of a running server.
+    monkeypatch.setattr(
+        correlation_client, "load_correlation_matrix", _matrix_unavailable
     )
     # Through the app: the full analysis is a detail page of ETF analysis, and
     # page links need the registered navigation.

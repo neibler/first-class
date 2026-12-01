@@ -3,7 +3,7 @@
 import streamlit as st
 
 from frontend.ui import PAGE_INFO, back_link, brand, health_panel, navigation, styles
-from frontend.ui import DETAILS
+from frontend.ui import ASSETS, DETAILS, sync_theme, text_size_toggle
 
 st.set_page_config(
     page_title="FIRST CLASS · 퍼스트 클래스",
@@ -24,6 +24,14 @@ pages = [
 ]
 page = st.navigation(pages, position="hidden")
 slug = page.url_path or "portfolio"
+# Registered in the app's own runtime (AppTest creates separate runtimes).
+theme_watcher = st.components.v2.component(
+    "theme_sync",
+    html="<span></span>",
+    js=(ASSETS / "theme_sync.js").read_text(encoding="utf-8"),
+)
+with st.container(key="fc-theme-sync", height=1, border=False):
+    sync_theme(theme_watcher)
 styles(slug)
 
 rail, content = st.columns([1, 4.6], gap="medium")
@@ -31,6 +39,7 @@ with rail:
     with st.container(key="fc-rail"):
         brand()
         navigation()
+        text_size_toggle()
 with content:
     if slug in DETAILS:
         back_link(slug)

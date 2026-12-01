@@ -6,28 +6,45 @@ from html import escape
 import altair as alt
 import streamlit as st
 
+from frontend.ui import big_text, dark_mode, down_color, up_color
+
 # The allocation donut and its drawn table share one hover and one click
 # selection on purpose; Altair merges them and would warn on every rerun.
 warnings.filterwarnings(
     "ignore", message="Automatically deduplicated selection parameter"
 )
 
-COLORS = ["#2f6fed", "#19b8a6", "#f2a33a", "#8b6fe8", "#e86a5c", "#7d8ea3"]
+COLORS = ["#2f6fed", "#19b8a6", "#f2a33a", "#8b6fe8", "#7d8ea3", "#e0383e"]
+
+
+def ink():
+    """Main text color on charts for the active light/dark theme."""
+    return "#e4ebf5" if dark_mode() else "#1b2a41"
 
 
 def chart_style(chart):
+    dark = dark_mode()
+    size = 14 if big_text() else 12  # crisp larger labels, no page zoom
     return (
         chart.configure(background="transparent")
         .configure_view(stroke=None)
         .configure_axis(
-            labelColor="#44546a",
-            titleColor="#5d6d84",
-            gridColor="#e3e9f2",
-            labelFontSize=12,
-            titleFontSize=12,
+            labelColor="#b6c3d4" if dark else "#44546a",
+            titleColor="#9aabc0" if dark else "#5d6d84",
+            gridColor="#2b3a52" if dark else "#e3e9f2",
+            domainColor="#3a4a63" if dark else "#c9d3e0",
+            tickColor="#3a4a63" if dark else "#c9d3e0",
+            labelFontSize=size,
+            titleFontSize=size,
             labelLimit=155,
         )
-        .configure_legend(labelColor="#33435a", titleColor="#5d6d84")
+        .configure_legend(
+            labelColor="#cdd8e6" if dark else "#33435a",
+            titleColor="#9aabc0" if dark else "#5d6d84",
+            labelFontSize=size,
+            titleFontSize=size,
+        )
+        .configure_text(color=ink())
     )
 
 
@@ -106,7 +123,7 @@ def allocation(assets):
         .mark_arc(
             innerRadius=52,
             outerRadius=82,
-            stroke="#ffffff",
+            stroke="#182131" if dark_mode() else "#ffffff",
             strokeWidth=3,
             cursor="pointer",
         )
@@ -120,7 +137,7 @@ def allocation(assets):
     )
     total = (
         alt.Chart(alt.Data(values=[{"label": "100%"}]))
-        .mark_text(fontSize=24, color="#1b2a41")
+        .mark_text(fontSize=24, color=ink())
         .encode(
             text="label:N",
             opacity=alt.condition(nothing_hovered, alt.value(1), alt.value(0)),
@@ -131,7 +148,7 @@ def allocation(assets):
         # One text per ETF at the centre; only the pointed one is visible.
         return (
             alt.Chart(data)
-            .mark_text(color="#1b2a41", **style)
+            .mark_text(color=ink(), **style)
             .encode(
                 text=f"{field}:N",
                 opacity=alt.condition(hover, alt.value(1), alt.value(0), empty=False),
@@ -160,11 +177,11 @@ def allocation(assets):
         .add_params(hover, pick)
     )
     swatch = row.mark_square(size=110).encode(x=alt.value(16), color=color)
-    name = row.mark_text(align="left", fontSize=14, color="#1b2a41").encode(
+    name = row.mark_text(align="left", fontSize=14, color=ink()).encode(
         x=alt.value(32), text="ticker:N"
     )
     weight = row.mark_text(
-        align="right", fontSize=14, fontWeight="bold", color="#1b2a41"
+        align="right", fontSize=14, fontWeight="bold", color=ink()
     ).encode(x=alt.value(TABLE_WIDTH - 12), text="weight_label:N")
     table = alt.layer(band, swatch, name, weight).properties(
         width=TABLE_WIDTH, height=alt.Step(34)
@@ -326,27 +343,68 @@ def _date_axis():
     )
 
 
+def with_zero_crossings(rows):
+    """The fill points: each day plus a 0% point where the line crosses zero
+    between two days, so the red and blue fills meet the line exactly there.
+
+    Drawing only (a straight line between two server points), not analysis.
+    """
+    from datetime import datetime, timezone
+
+    def seconds(day):
+        return datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()
+
+    points = []
+    for before, row in zip([None, *rows], rows):
+        a = before["cumulative_return"] if before else None
+        b = row["cumulative_return"]
+        if a is not None and b is not None and a * b < 0:
+            start = seconds(before["date"])
+            at = start + (seconds(row["date"]) - start) * a / (a - b)
+            crossing = datetime.fromtimestamp(at, timezone.utc)
+            points.append(
+                {
+                    "date": crossing.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "cumulative_return": 0.0,
+                }
+            )
+        points.append({"date": row["date"], "cumulative_return": b})
+    return points
+
+
 def asset_return(rows):
-    """Cumulative return of one ETF from the server; starts at 0%."""
-    chart = (
-        alt.Chart(alt.Data(values=rows))
-        .mark_line(color="#2f6fed")
-        .encode(
-            x=_date_axis(),
-            y=alt.Y(
-                "cumulative_return:Q", title="누적 수익률", axis=alt.Axis(format=".0%")
-            ),
-            tooltip=[
-                alt.Tooltip("date:N", title="날짜"),
-                alt.Tooltip("cumulative_return:Q", title="누적 수익률", format=".2%"),
-                alt.Tooltip("close:Q", title="종가($)", format=",.2f"),
-            ],
-        )
+    """Cumulative return of one ETF from the server; starts at 0%.
+
+    Korean convention: the area above 0% (이익) is red, below 0% (손실) blue.
+    """
+    base = alt.Chart(alt.Data(values=rows))
+    fills = alt.Chart(alt.Data(values=with_zero_crossings(rows))).transform_calculate(
+        gain="max(datum.cumulative_return, 0)",
+        loss="min(datum.cumulative_return, 0)",
+    )
+    gain = fills.mark_area(color=up_color(), opacity=0.22).encode(
+        x=_date_axis(), y=alt.Y("gain:Q"), y2=alt.datum(0)
+    )
+    loss = fills.mark_area(color=down_color(), opacity=0.22).encode(
+        x=_date_axis(), y=alt.Y("loss:Q"), y2=alt.datum(0)
+    )
+    line = base.mark_line(color=ink(), strokeWidth=1.6).encode(
+        x=_date_axis(),
+        y=alt.Y(
+            "cumulative_return:Q", title="누적 수익률", axis=alt.Axis(format=".0%")
+        ),
+        tooltip=[
+            alt.Tooltip("date:N", title="날짜"),
+            alt.Tooltip("cumulative_return:Q", title="누적 수익률", format=".2%"),
+            alt.Tooltip("close:Q", title="종가($)", format=",.2f"),
+        ],
     )
     zero = alt.Chart(alt.Data(values=[{"y": 0}])).mark_rule(
         color="#8a97a8", strokeDash=[4, 4]
     )
-    return chart_style((chart + zero.encode(y="y:Q")).properties(height=190))
+    return chart_style(
+        alt.layer(gain, loss, line, zero.encode(y="y:Q")).properties(height=190)
+    )
 
 
 def indicator_line(rows, field, title, guides, domain=None):
@@ -373,10 +431,13 @@ def indicator_line(rows, field, title, guides, domain=None):
 
 
 def drawdown_trend(path):
-    """Daily drawdown from the server path; values are zero or negative."""
+    """Daily drawdown from the server path; values are zero or negative.
+
+    A drop is a loss, so it is blue (Korean convention: blue = 하락).
+    """
     chart = (
         alt.Chart(alt.Data(values=path))
-        .mark_area(color="#e86a5c", opacity=0.25, line={"color": "#e86a5c"})
+        .mark_area(color=down_color(), opacity=0.25, line={"color": down_color()})
         .encode(
             x=alt.X(
                 "date:T",
@@ -419,7 +480,16 @@ def correlation_heatmap(tickers, matrix, highlight=None):
         color=alt.Color(
             "value:Q",
             title="관계",
-            scale=alt.Scale(scheme="redblue", domain=[-1, 1], reverse=True),
+            # Not red/blue: those mean 상승/하락 everywhere else. Purple = 같이,
+            # green = 반대로, grey = 관계 없음.
+            scale=alt.Scale(
+                domain=[-1, 0, 1],
+                range=[
+                    "#1fa187",
+                    "#3a4558" if dark_mode() else "#eef1f5",
+                    "#7b4fd6",
+                ],
+            ),
         ),
         opacity=alt.condition(chosen, alt.value(1.0), alt.value(0.25)),
         tooltip=[
