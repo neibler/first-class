@@ -1,7 +1,7 @@
 """Portfolio-wide sections for the report page and its detail pages.
 
 The first page stays simple; trades and why the weights moved, the portfolio-wide
-risk, the calculation notes and the "start today" proposal live here.
+risk, the calculation notes and the AI's next plan live here.
 """
 
 import streamlit as st
@@ -12,10 +12,7 @@ from frontend.charts import drawdown_trend
 # Module references, not names: pages run again on every rerun but this module
 # is imported once, so call through the client modules (tests replace them there).
 from frontend import insights_client, investment_client
-from frontend.investment_client import (
-    InvestmentAPIError,
-    UnknownInvestmentSessionError,
-)
+from frontend.investment_client import InvestmentAPIError
 from frontend.glossary import term
 from frontend.shap_explanations import ASSET_NAMES
 from frontend.ui import (
@@ -28,7 +25,7 @@ from frontend.ui import (
     term_metric,
     up_color,
 )
-from frontend.weight_format import format_weights, round_weights
+from frontend.weight_format import round_weights
 
 MARKET = "S&P500"
 REASONS = {
@@ -120,7 +117,25 @@ def trades_card(data, changes):
                     f"가장 최근 조정 {latest['date']} · {', '.join(reasons) or '기록 없음'} · "
                     "거래가 많을수록 수수료 등 비용이 커집니다."
                 )
-        detail_link("trades", "날짜별 사고판 내역 보기")
+        next_plan_line()
+        detail_link("trades", "날짜별 사고판 내역 · AI의 다음 계획 보기")
+
+
+def next_plan_line():
+    """One line of the AI's next plan on the report card; details on the trades
+    page. A failure stays quiet here: the trades page shows the message."""
+    try:
+        plan = investment_client.load_next_plan()
+    except InvestmentAPIError:
+        return
+    if plan["status"] == "cash_safeguard":
+        text = "손실 제한 안전장치가 작동한 상태라 현금으로 둘 거예요."
+    elif plan["status"] == "hold_until_rebalance":
+        text = "다음 거래일에는 사고팔지 않고 지금 비중을 그대로 둘 거예요."
+    else:
+        reasons = [REASONS.get(r, r) for r in plan["rebalance_reasons"]]
+        text = f"다음 거래일에 비중을 다시 나눌 거예요({', '.join(reasons)})."
+    st.markdown(f"**AI의 다음 계획** · {text}")
 
 
 def risk_card(data):
@@ -132,17 +147,14 @@ def risk_card(data):
             market_value = (data.get("benchmark_metrics") or {}).get(
                 "annualized_volatility"
             )
-            if mine is not None and market_value:
-                ratio = mine / market_value
-                # Within ±15% of the market reads as "about the same".
-                level = (
-                    "비슷한 정도로"
-                    if 0.85 <= ratio <= 1.15
-                    else "더 적게" if ratio < 0.85 else "더 크게"
-                )
-                st.markdown(
-                    f"평가 기간 동안 내 포트폴리오는 {MARKET}과 **{level}** 오르내렸어요."
-                )
+            level = compare(mine, market_value)
+            if level:
+                text = {
+                    "less": f"{MARKET}보다 **덜**",
+                    "more": f"{MARKET}보다 **더 크게**",
+                    "same": f"{MARKET}과 **같은 정도로**",
+                }[level]
+                st.markdown(f"평가 기간 동안 내 포트폴리오는 {text} 오르내렸어요.")
             if data["stopped"] or data.get("safeguard_triggered"):
                 st.warning("손실 제한 규칙(Safe-Guard)이 작동해 현금으로 바꿨어요.")
             else:
@@ -330,54 +342,99 @@ def assumptions(data):
         )
 
 
-def fresh_start():
-    with st.expander("오늘 새로 시작한다면? (참고용)"):
-        st.caption(
-            "빈 계좌(현금 100%)로 오늘 투자를 시작한다면 AI가 어떻게 나눌지 보여 주는 참고용 제안입니다. "
-            "포트폴리오 화면의 계좌는 이미 자산을 들고 운용 중이라, AI가 현재 보유 비중까지 고려해 결과가 다를 수 있습니다. "
-            "실제 주문은 나가지 않습니다."
-        )
-        if not st.button("목표 비중 계산"):
-            return
+# The next plan's trade reasons, said as what the AI is about to do.
+NEXT_REASONS = {
+    "monthly": "한 달에 한 번 하는 정기 점검일이라 비중을 다시 맞출 거예요.",
+    "risk_score": "뉴스 위험이 기준을 넘어서, 위험을 줄이려고 비중을 다시 나눌 거예요.",
+    "portfolio_weight_distance": "비중 차이가 조정 기준보다 커져서 다시 맞출 거예요.",
+}
+
+
+def plan_rows(plan):
+    """Current → planned weights as the trade table's rows (same rounding)."""
+    event = {
+        "changes": [
+            {
+                "ticker": ticker,
+                "before": weight,
+                "after": plan["target_weights"][ticker],
+            }
+            for ticker, weight in plan["current_weights"].items()
+        ],
+        "cash_weight": plan["cash_weight"],
+    }
+    return change_rows(event)
+
+
+def hold_reasons(plan):
+    """Why no trade: each trading condition the server checked, with its numbers."""
+    return [
+        "월간 정기 점검일이 아니에요.",
+        f"뉴스 위험 점수가 {plan['max_risk_score']:.2f}로 기준"
+        f"({plan['risk_threshold']:.1f})보다 낮아요.",
+        f"마지막으로 맞춘 비중과의 차이가 {plan['portfolio_weight_distance']:.1%}로 "
+        f"기준({plan['distance_threshold']:.0%})보다 작아요.",
+    ]
+
+
+def next_plan():
+    """The AI's next-trading-day decision, continuing the backtest account.
+
+    Replaces the old fresh-cash preview: a new empty account always waited in
+    cash, and that rule was never the account the results describe. The server
+    replays the saved account; nothing is recomputed or ordered here.
+    """
+    with card("next-plan"):
+        st.subheader("AI의 다음 계획")
         try:
-            if not st.session_state.get("investment_session_token"):
-                st.session_state["investment_session_token"] = (
-                    investment_client.create_inference_session()
-                )
-            proposal = investment_client.optimize(
-                session_token=st.session_state["investment_session_token"]
-            )
+            plan = investment_client.load_next_plan()
         except InvestmentAPIError as exc:
-            if isinstance(exc, UnknownInvestmentSessionError):
-                st.session_state.pop("investment_session_token", None)
-            st.error(str(exc))
+            st.caption(str(exc))
             return
-        st.session_state["investment_session_token"] = proposal.get("session_token")
         st.caption(
-            f"{proposal['as_of']} 피처 기준 · "
-            f"{proposal['execution_delay_trading_bars']} 거래일 지연 · 주문 전송 없음"
+            f"{plan['backtest_start_date']} ~ {plan['as_of']} 운용한 계좌를 그대로 이어서 "
+            "계산한 다음 거래일 계획이에요. 결과(수익)는 아직 알 수 없고, 실제 주문은 나가지 않아요."
         )
-        # Only proposed holdings, largest first; cash joins the rounding so the
-        # shown weights add up to 100%.
-        targets = sorted(
-            (
-                (ticker, weight)
-                for ticker, weight in proposal["target_weights"].items()
-                if weight > 0
-            ),
-            key=lambda item: -item[1],
+        if plan["status"] == "cash_safeguard":
+            st.markdown(
+                "💬 손실 제한 안전장치(Safe-Guard)가 작동한 상태라 현금으로 둘 거예요."
+            )
+            return
+        if plan["status"] == "hold_until_rebalance":
+            st.markdown(
+                "💬 다음 거래일에는 사고팔지 않고 지금 비중을 그대로 둘 거예요."
+            )
+            st.caption("이유: " + " ".join(hold_reasons(plan)))
+            return
+        reasons = [
+            NEXT_REASONS.get(r, f"기록된 조정 이유: {r}")
+            for r in plan["rebalance_reasons"]
+        ]
+        st.markdown(
+            "💬 " + (" ".join(reasons) or "다음 거래일에 비중을 다시 나눌 거예요.")
         )
-        if proposal["cash_weight"]:
-            targets.append(("현금", proposal["cash_weight"]))
-        labels = format_weights([weight for _, weight in targets])
-        st.dataframe(
-            [
-                {"자산": ticker, "목표 비중": label}
-                for (ticker, _), label in zip(targets, labels)
-            ],
-            hide_index=True,
-        )
-        st.caption("합계가 100%가 되도록 반올림을 맞췄습니다.")
+        rows = plan_rows(plan)
+        for line in moved_lines(rows):
+            st.markdown(
+                line.replace("늘린 자산", "늘릴 자산").replace("줄인 자산", "줄일 자산")
+            )
+        if rows:
+            animation("weight_move")(
+                data={
+                    "id": f"next-{plan['as_of']}",
+                    "rows": [
+                        {
+                            "label": weight_label(row["자산"]),
+                            "before": int(row["이전"][:-1]),
+                            "after": int(row["이후"][:-1]),
+                        }
+                        for row in rows
+                    ],
+                    "big": big_text(),
+                },
+                key="next_plan_move",
+                height="content",
+            )
 
 
 def loss(value):
@@ -399,21 +456,26 @@ def market(column, text):
 
 
 def compare(mine, market_value):
-    """'less' / 'same' / 'more' than the market; within ±15% reads as the same
-    (the report's risk card uses the same band). None when either is missing."""
-    # A market value at or below 0 (no loss at all) gives no meaningful ratio.
+    """'less' / 'more' than the market, by plain size (no "about the same" band:
+    nobody chose one). 'same' only when exactly equal. None when either is
+    missing or the market value is 0 or below (no loss to compare against)."""
     if mine is None or market_value is None or market_value <= 0:
         return None
-    ratio = mine / market_value
-    return "same" if 0.85 <= ratio <= 1.15 else "less" if ratio < 0.85 else "more"
+    if mine == market_value:
+        return "same"
+    return "less" if mine < market_value else "more"
 
 
 def risk_summary(drop, swing):
     """One line: how far it fell and how much it swung, next to the market."""
-    drops = {"less": "덜 떨어지고", "same": "비슷하게 떨어지고", "more": "더 떨어지고"}
+    drops = {
+        "less": "덜 떨어지고",
+        "same": "같은 정도로 떨어지고",
+        "more": "더 떨어지고",
+    }
     swings = {
         "less": "덜 오르내렸어요",
-        "same": "비슷하게 오르내렸어요",
+        "same": "같은 정도로 오르내렸어요",
         "more": "더 크게 오르내렸어요",
     }
     if drop and swing:
@@ -421,7 +483,7 @@ def risk_summary(drop, swing):
     if drop:
         alone = {
             "less": "덜 떨어졌어요",
-            "same": "비슷하게 떨어졌어요",
+            "same": "같은 정도로 떨어졌어요",
             "more": "더 떨어졌어요",
         }
         return f"{MARKET}과 비교하면 {alone[drop]}."
@@ -452,25 +514,25 @@ def daily_loss():
     risk_label = f"{tail['level']:.0%}"
     mine, spy = tail["portfolio"], tail["benchmark_risk"]
     var, cvar = st.columns(2)
-    term_metric(var, f"하루 예상 손실 · VaR {risk_label}", "VaR", loss(mine["var"]))
+    term_metric(var, f"나쁜 날 하루 손실 · VaR {risk_label}", "VaR", loss(mine["var"]))
     market(var, loss(spy["var"]))
     meaning(
         var,
         compare(mine["var"], spy["var"]),
-        f"평소 나쁜 날의 손실이 {MARKET}보다 작았어요.",
-        f"평소 나쁜 날의 손실이 {MARKET}과 비슷했어요.",
-        f"평소 나쁜 날의 손실이 {MARKET}보다 컸어요.",
+        f"나쁜 날 하루 손실이 {MARKET}보다 작았어요.",
+        f"나쁜 날 하루 손실이 {MARKET}과 같았어요.",
+        f"나쁜 날 하루 손실이 {MARKET}보다 컸어요.",
     )
     term_metric(
-        cvar, f"나쁜 날 평균 손실 · CVaR {risk_label}", "CVaR", loss(mine["cvar"])
+        cvar, f"아주 나쁜 날 평균 손실 · CVaR {risk_label}", "CVaR", loss(mine["cvar"])
     )
     market(cvar, loss(spy["cvar"]))
     meaning(
         cvar,
         compare(mine["cvar"], spy["cvar"]),
-        f"아주 나쁜 날의 손실도 {MARKET}보다 작았어요.",
-        f"아주 나쁜 날의 손실은 {MARKET}과 비슷했어요.",
-        f"아주 나쁜 날의 손실은 {MARKET}보다 컸어요.",
+        f"아주 나쁜 날 평균 손실도 {MARKET}보다 작았어요.",
+        f"아주 나쁜 날 평균 손실은 {MARKET}과 같았어요.",
+        f"아주 나쁜 날 평균 손실은 {MARKET}보다 컸어요.",
     )
 
 

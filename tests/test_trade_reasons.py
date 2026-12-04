@@ -14,17 +14,19 @@ def test_risk_summary_is_one_line_in_any_combination():
         == "S&P500과 비교하면 덜 떨어지고, 덜 오르내렸어요."
     )
     assert risk_summary("more", "same") == (
-        "S&P500과 비교하면 더 떨어지고, 비슷하게 오르내렸어요."
+        "S&P500과 비교하면 더 떨어지고, 같은 정도로 오르내렸어요."
     )
     assert risk_summary("less", None) == "S&P500과 비교하면 덜 떨어졌어요."
     assert risk_summary(None, "more") == "S&P500과 비교하면 더 크게 오르내렸어요."
     assert risk_summary(None, None) is None
 
 
-def test_market_comparison_bands():
-    # Within ±15% of the market reads as the same, as on the report card.
+def test_market_comparison_is_plain_less_or_more():
+    # No "about the same" band: 13% next to 12.22% is simply more.
     assert compare(0.0183, 0.0888) == "less"
-    assert compare(0.13, 0.1222) == "same"
+    assert compare(0.13, 0.1222) == "more"
+    assert compare(0.1222, 0.13) == "less"
+    assert compare(0.1, 0.1) == "same"
     assert compare(0.20, 0.10) == "more"
     # No ratio without a market loss (or a missing value).
     assert compare(0.01, 0) is None and compare(0.01, -0.002) is None
