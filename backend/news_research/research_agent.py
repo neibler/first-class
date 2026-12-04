@@ -3,16 +3,18 @@
     python -m backend.news_research.research_agent "최근 QQQ에 위험한 뉴스가 있어?" \
         --as-of 2025-04-10
 
-Planner turns the question into up to N English search queries; Researcher
-searches ChromaDB for each; Verifier has the LLM score every hit and, when the
+Planner turns the question into up to N English search queries; each query is
+then investigated at the same time (LangGraph Send fan-out), where Researcher
+searches ChromaDB; Verifier has the LLM score every hit and, when the
 best hits score below the bar, Rewriter rewrites the query and searches again
 (Self-Correction, at most max_rewrites times); Analyst answers in Korean from
 the accepted evidence only, citing it as [n], and turns the risk events it
 finds into risk tags (ticker, risk_type, risk_level x confidence = risk_score).
 
 Searches only see news dated on or before `as_of`, so the agent can be replayed
-at past dates without look-ahead. Steps append execution summaries to `log`,
-returned after completion (not private reasoning or live events). `research()`
+at past dates without look-ahead. Steps append execution summaries to `log`;
+an optional `emit` callback receives each line the moment a step finishes, so
+the API can stream progress (summaries only, never private reasoning). `research()`
 is the function
 the FastAPI POST /research endpoint calls. LLM calls go through the `LLM`
 protocol; ClaudeLLM uses the Anthropic SDK and another provider can be added
@@ -25,15 +27,18 @@ import argparse
 import json
 import re
 import sys
+import threading
+import operator
 from collections import Counter
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import Annotated, Protocol, TypedDict
 from zoneinfo import ZoneInfo
 
 import yaml
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
 
 from backend.news_research.risk_tagger import DIRECTIONS, RISK_TYPES
 
@@ -65,6 +70,7 @@ class ClaudeLLM:
         self.client, self.models, self.effort = client, models, effort
         self.max_tokens = max_tokens
         self.usage: Counter = Counter()
+        self._usage_lock = threading.Lock()  # sub-queries call in parallel
 
     def json(self, role: str, system: str, user: str, schema: dict) -> dict:
         model = self.models[role]
@@ -84,8 +90,9 @@ class ClaudeLLM:
             )
         else:
             response = self.client.messages.create(**params)
-        self.usage[f"{model}:input"] += response.usage.input_tokens
-        self.usage[f"{model}:output"] += response.usage.output_tokens
+        with self._usage_lock:
+            self.usage[f"{model}:input"] += response.usage.input_tokens
+            self.usage[f"{model}:output"] += response.usage.output_tokens
         if response.stop_reason == "refusal":
             raise AgentError("요청이 모델의 안전 정책으로 거절됐습니다.")
         if response.stop_reason == "max_tokens":
@@ -97,22 +104,42 @@ class ClaudeLLM:
             raise AgentError(f"{role} 응답을 JSON으로 읽을 수 없습니다.") from exc
 
 
+def merge_evidence(old: list[dict], new: list[dict]) -> list[dict]:
+    """Join evidence from parallel sub-queries; one URL keeps its best score."""
+    by_url = {e["url"]: e for e in old or []}
+    for item in new or []:
+        kept = by_url.get(item["url"])
+        if kept is None or item["relevance"] > kept["relevance"]:
+            by_url[item["url"]] = item
+    return list(by_url.values())
+
+
 class AgentState(TypedDict, total=False):
     status: str
     question: str
     as_of: str
     goal: str
     plan: list[dict]
-    current: int
+    evidence: Annotated[list[dict], merge_evidence]
+    answer: str
+    risk_tags: list[dict]
+    sources: list[dict]
+    log: Annotated[list[str], operator.add]
+
+
+class QueryState(TypedDict, total=False):
+    """One sub-query's search -> verify -> (rewrite) loop."""
+
+    question: str
+    as_of: str
+    step: dict
+    number: str  # "2/3", shown in the log because sub-queries run together
     query: str
     rewrites: int
     candidates: list[dict]
     search_score: float
     evidence: list[dict]
-    answer: str
-    risk_tags: list[dict]
-    sources: list[dict]
-    log: list[str]
+    log: Annotated[list[str], operator.add]
 
 
 def _schema(properties: dict) -> dict:
@@ -245,15 +272,30 @@ def _snippet(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
+def build_graph(
+    llm: LLM,
+    search: Search,
+    settings: dict,
+    news_map: dict,
+    emit: Callable[[str], None] | None = None,
+):
     """Compile the LangGraph workflow for one configuration."""
     retrieval = settings["retrieval"]
     etfs = list(news_map["etfs"])
     shapes = schemas(etfs)
     etf_lines = _etf_lines(news_map)
 
-    def log(state: AgentState, *lines: str) -> list[str]:
-        return [*state.get("log", []), *lines]
+    def log(state, *lines: str) -> list[str]:
+        """New log lines (the state's reducer appends them), sent out at once."""
+        if emit is not None:
+            for line in lines:
+                emit(line)
+        return list(lines)
+
+    def tag(state, text: str) -> str:
+        """The line plus the sub-query number when several run together."""
+        number = state.get("number")
+        return f"{text} (검색 {number})" if number else text
 
     def plan(state: AgentState) -> AgentState:
         system = PLANNER.format(
@@ -270,10 +312,6 @@ def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
         return {
             "goal": result["goal"],
             "plan": queries,
-            "current": 0,
-            "query": queries[0]["query"] if queries else "",
-            "rewrites": 0,
-            "evidence": [],
             "log": log(
                 state,
                 f"[Planner] 하위 검색 {len(queries)}개 계획 완료",
@@ -281,8 +319,8 @@ def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
             ),
         }
 
-    def retrieve(state: AgentState) -> AgentState:
-        step = state["plan"][state["current"]]
+    def retrieve(state: QueryState) -> QueryState:
+        step = state["step"]
         until = date.fromisoformat(state["as_of"])
         lookback = step.get("lookback_days") or retrieval["lookback_days"]
         days = min(max(int(lookback), 7), 365)
@@ -305,17 +343,20 @@ def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
             "candidates": hits,
             "log": log(
                 state,
-                f"[Researcher] 검색어 '{state['query']}'"
-                f" ({since}~{until}{note}): {len(hits)}건",
+                tag(
+                    state,
+                    f"[Researcher] 검색어 '{state['query']}'"
+                    f" ({since}~{until}{note}): {len(hits)}건",
+                ),
             ),
         }
 
-    def verify(state: AgentState) -> AgentState:
+    def verify(state: QueryState) -> QueryState:
         hits = state["candidates"]
         if not hits:
             return {
                 "search_score": 0.0,
-                "log": log(state, "[Verifier] 검색 결과가 없습니다."),
+                "log": log(state, tag(state, "[Verifier] 검색 결과가 없습니다.")),
             }
         items = "\n\n".join(
             f"[{i}] {h['metadata']['title']} ({h['metadata']['date']}, "
@@ -359,18 +400,22 @@ def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
             "evidence": list(evidence.values()),
             "log": log(
                 state,
-                f"[Verifier] 관련성 {score:.2f} (기준 {bar}) → {verdict}, 근거 {kept}건 채택",
+                tag(
+                    state,
+                    f"[Verifier] 관련성 {score:.2f} (기준 {bar}) → {verdict},"
+                    f" 근거 {kept}건 채택",
+                ),
             ),
         }
 
-    def after_verify(state: AgentState) -> str:
+    def after_verify(state: QueryState) -> str:
         weak = state["search_score"] < retrieval["min_search_relevance"]
         if weak and state["rewrites"] < retrieval["max_rewrites"]:
             return "rewriter"
-        return "next_query"
+        return END
 
-    def rewrite(state: AgentState) -> AgentState:
-        tried = [state["plan"][state["current"]]["query"], state["query"]]
+    def rewrite(state: QueryState) -> QueryState:
+        tried = [state["step"]["query"], state["query"]]
         user = (
             f"User question: {state['question']}\n"
             f"Queries already tried: {json.dumps(sorted(set(tried)))}\n"
@@ -383,22 +428,51 @@ def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
             "rewrites": state["rewrites"] + 1,
             "log": log(
                 state,
-                f"[Verifier] 검색어 수정: '{state['query']}' → '{result['query']}'",
+                tag(
+                    state,
+                    f"[Verifier] 검색어 수정: '{state['query']}' → '{result['query']}'",
+                ),
             ),
         }
 
-    def advance(state: AgentState) -> AgentState:
-        current = state["current"] + 1
-        if current >= len(state["plan"]):
-            return {"current": current}
-        return {
-            "current": current,
-            "query": state["plan"][current]["query"],
-            "rewrites": 0,
-        }
+    # One sub-query: search -> verify -> (rewrite -> search) until good enough.
+    sub = StateGraph(QueryState)
+    sub.add_node("researcher", retrieve)
+    sub.add_node("verifier", verify)
+    sub.add_node("rewriter", rewrite)
+    sub.add_edge(START, "researcher")
+    sub.add_edge("researcher", "verifier")
+    sub.add_conditional_edges("verifier", after_verify)
+    sub.add_edge("rewriter", "researcher")
+    one_query = sub.compile()
 
-    def after_advance(state: AgentState) -> str:
-        return "researcher" if state["current"] < len(state["plan"]) else "analyst"
+    def investigate(state: QueryState) -> AgentState:
+        done = one_query.invoke(state, config={"recursion_limit": 40})
+        # Only evidence and log go back; the parent merges every sub-query's.
+        return {"evidence": done.get("evidence", []), "log": done["log"]}
+
+    def fan_out(state: AgentState):
+        """All sub-queries start together; the analyst waits for every one."""
+        plan_ = state["plan"]
+        if not plan_:
+            return "analyst"
+        total = len(plan_)
+        return [
+            Send(
+                "investigate",
+                {
+                    "question": state["question"],
+                    "as_of": state["as_of"],
+                    "step": step,
+                    "number": f"{n}/{total}" if total > 1 else "",
+                    "query": step["query"],
+                    "rewrites": 0,
+                    "evidence": [],
+                    "log": [],
+                },
+            )
+            for n, step in enumerate(plan_, 1)
+        ]
 
     def analyze(state: AgentState) -> AgentState:
         evidence = sorted(
@@ -412,6 +486,8 @@ def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
                 "sources": [],
                 "log": log(state, "[Analyst] 근거가 없어 분석을 생략합니다."),
             }
+        # Said before the slow call, so a live view knows the answer is coming.
+        started = log(state, f"[Analyst] 근거 {len(evidence)}건으로 답 작성 시작")
         numbered = "\n\n".join(
             f"[{n}] {e['title']} ({e['date']}, {e['source']})\n"
             + _snippet(e["text"], 900)
@@ -473,7 +549,8 @@ def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
             "answer": answer,
             "risk_tags": tags,
             "sources": sources,
-            "log": log(
+            "log": started
+            + log(
                 state,
                 *notes,
                 f"[Analyst] 근거 {len(evidence)}건 중 {len(sources)}건 인용,"
@@ -483,19 +560,11 @@ def build_graph(llm: LLM, search: Search, settings: dict, news_map: dict):
 
     graph = StateGraph(AgentState)
     graph.add_node("planner", plan)
-    graph.add_node("researcher", retrieve)
-    graph.add_node("verifier", verify)
-    graph.add_node("rewriter", rewrite)
-    graph.add_node("next_query", advance)
+    graph.add_node("investigate", investigate)
     graph.add_node("analyst", analyze)
     graph.add_edge(START, "planner")
-    graph.add_conditional_edges(
-        "planner", lambda s: "researcher" if s["plan"] else "analyst"
-    )
-    graph.add_edge("researcher", "verifier")
-    graph.add_conditional_edges("verifier", after_verify)
-    graph.add_edge("rewriter", "researcher")
-    graph.add_conditional_edges("next_query", after_advance)
+    graph.add_conditional_edges("planner", fan_out, ["investigate", "analyst"])
+    graph.add_edge("investigate", "analyst")
     graph.add_edge("analyst", END)
     return graph.compile()
 
@@ -548,6 +617,7 @@ def research(
     search: Search | None = None,
     settings: dict | None = None,
     news_map: dict | None = None,
+    emit: Callable[[str], None] | None = None,
 ) -> dict:
     """Answer an investment question from the news store, with citations.
 
@@ -566,7 +636,11 @@ def research(
             f"기준일 형식이 올바르지 않습니다: {as_of} (YYYY-MM-DD)"
         ) from exc
     graph = build_graph(
-        llm or default_llm(settings), search or default_search(), settings, news_map
+        llm or default_llm(settings),
+        search or default_search(),
+        settings,
+        news_map,
+        emit,
     )
     state = graph.invoke(
         {"question": question, "as_of": as_of, "log": []},

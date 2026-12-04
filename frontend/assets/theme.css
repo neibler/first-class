@@ -146,6 +146,19 @@ __DARK_TOKENS__
   color: var(--fc-muted);
   font-size: 0.85rem;
 }
+/* The server's latest step lines while the answer is being made. */
+.fc-live-log {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.8rem;
+  list-style: none;
+  border-left: 3px solid var(--fc-accent);
+  background: var(--fc-hover);
+  border-radius: 6px;
+  color: var(--fc-muted);
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+.fc-live-log li:last-child { color: var(--fc-ink); font-weight: 600; }
 .fc-hero-period {
   margin-left: 0.5rem;
   padding: 0.1rem 0.5rem;

@@ -170,19 +170,36 @@ def text_size_toggle():
     st.toggle("글씨 크게", key="big_text")
 
 
+def animation(name):
+    """CCv2 component from assets/<name>.js (root element `.<name>-root`).
+
+    Registered on every run, like the flight path: AppTest creates separate
+    runtimes and each needs its own registration. Animations can be replayed
+    and show the final state at once when the OS asks for reduced motion.
+    """
+    return st.components.v2.component(
+        name,
+        html=f'<div class="{name}-root"></div>',
+        js=(ASSETS / f"{name}.js").read_text(encoding="utf-8"),
+    )
+
+
 def hero_number(label, value, compare=None, period=None):
     """One big result number, tinted red (이익) or blue (손실) by its sign.
 
     `period` (e.g. "2025-05-28 ~ 2026-09-30") sits next to the label as a chip.
+    The number counts up from 0% whenever the page shows it; a click replays it.
     """
     from html import escape
 
     side = "up" if value >= 0 else "down"
     chip = f'<span class="fc-hero-period">{escape(period)}</span>' if period else ""
     with st.container(key=f"card-hero-{side}"):
-        st.html(
-            f'<div class="fc-hero-label">{escape(label)}{chip}</div>'
-            f'<div class="fc-hero-number fc-{side}">{value:+.2%}</div>'
+        st.html(f'<div class="fc-hero-label">{escape(label)}{chip}</div>')
+        animation("count_up")(
+            data={"value": value, "big": big_text()},
+            key="hero_count_up",
+            height="content",
         )
         if compare:
             st.caption(compare)

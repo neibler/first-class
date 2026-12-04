@@ -1,5 +1,7 @@
 """HTTP client and real multipage UI with test-only research responses."""
 
+import json
+from contextlib import contextmanager
 from datetime import date
 from unittest.mock import Mock
 
@@ -62,6 +64,37 @@ def post(monkeypatch, body):
     return mock
 
 
+def ndjson(*events):
+    return "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events)
+
+
+def as_stream(reply):
+    """A POST /research reply as POST /research/stream sends it: each log line,
+    then the body. Errors and non-JSON bodies pass through unchanged."""
+    if reply.status_code != 200:
+        return reply
+    try:
+        data = reply.json()
+    except ValueError:
+        return reply
+    logs = data.get("log") if isinstance(data, dict) else None
+    events = [{"type": "log", "line": line} for line in logs or [] if type(line) is str]
+    events.append({"type": "result", "data": data})
+    return httpx.Response(200, text=ndjson(*events), request=reply.request)
+
+
+@pytest.fixture
+def stream(monkeypatch, post):
+    """The page streams; tests keep scripting replies through the `post` mock."""
+
+    @contextmanager
+    def fake(method, url, **kwargs):
+        assert method == "POST" and url.endswith("/research/stream")
+        yield as_stream(post(url.removesuffix("/stream"), **kwargs))
+
+    monkeypatch.setattr(httpx, "stream", fake)
+
+
 COVERAGE = (date(2017, 1, 6), date(2026, 11, 24))
 
 
@@ -76,7 +109,7 @@ def coverage(monkeypatch):
 
 
 @pytest.fixture
-def page(monkeypatch, post, coverage):
+def page(monkeypatch, post, stream, coverage):
     monkeypatch.setattr(
         statistics_client,
         "get_statistics",
@@ -562,3 +595,77 @@ def test_result_is_shown_as_chat_messages(page, post, body):
     assert names == ["user", "assistant"]
     assert "최근 QQQ 위험?" in [t.value for t in page.chat_message[0].text]
     assert body["answer"] in [t.value for t in page.chat_message[1].text]
+
+
+def fake_stream(monkeypatch, reply):
+    calls = []
+
+    @contextmanager
+    def fake(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        yield reply
+
+    monkeypatch.setattr(httpx, "stream", fake)
+    return calls
+
+
+def test_stream_sends_each_log_line_then_returns_the_checked_answer(monkeypatch, body):
+    reply = httpx.Response(
+        200,
+        text=ndjson(
+            {"type": "log", "line": "[Planner] 하위 검색 2개 계획 완료"},
+            {"type": "log", "line": "[Verifier] 관련성 0.90 (검색 1/2)"},
+            {"type": "result", "data": body},
+        ),
+        request=httpx.Request("POST", "http://api:8000/research/stream"),
+    )
+    calls = fake_stream(monkeypatch, reply)
+    seen = []
+    result = api_client.stream_research(
+        "  최근 QQQ 위험?  ", "2025-04-10", refresh=True, on_log=seen.append
+    )
+    assert seen == [
+        "[Planner] 하위 검색 2개 계획 완료",
+        "[Verifier] 관련성 0.90 (검색 1/2)",
+    ]
+    assert result.answer == body["answer"]
+    method, url, kwargs = calls[0]
+    assert (method, url) == ("POST", "http://127.0.0.1:8000/research/stream")
+    assert kwargs["json"] == {
+        "question": "최근 QQQ 위험?",
+        "as_of": "2025-04-10",
+        "refresh": True,
+    }
+
+
+@pytest.mark.parametrize(
+    "events,code",
+    [
+        ([{"type": "error", "code": "research_timeout"}], "research_timeout"),
+        ([{"type": "error", "code": "PRIVATE"}], "http_error"),
+        ([{"type": "log", "line": "[Planner] 계획"}], "invalid_response"),
+    ],
+)
+def test_stream_errors_are_safe(monkeypatch, events, code):
+    reply = httpx.Response(
+        200,
+        text=ndjson(*events),
+        request=httpx.Request("POST", "http://api:8000/research/stream"),
+    )
+    fake_stream(monkeypatch, reply)
+    with pytest.raises(api_client.ResearchAPIError) as caught:
+        api_client.stream_research("최근 QQQ 위험?", "2025-04-10")
+    assert caught.value.code == code
+    assert "PRIVATE" not in str(caught.value)
+
+
+def test_stream_answer_for_another_question_is_rejected(monkeypatch, body):
+    reply = httpx.Response(
+        200,
+        text=ndjson({"type": "result", "data": dict(body, question="다른 질문")}),
+        request=httpx.Request("POST", "http://api:8000/research/stream"),
+    )
+    fake_stream(monkeypatch, reply)
+    with pytest.raises(api_client.ResearchAPIError) as caught:
+        api_client.stream_research("최근 QQQ 위험?", "2025-04-10")
+    assert caught.value.code == "invalid_response"

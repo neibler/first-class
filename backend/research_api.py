@@ -1,10 +1,14 @@
 """Research HTTP route; no model initialization at import time."""
 
+import json
+import queue
+import threading
+
 from fastapi import APIRouter, HTTPException, Request
 
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from backend.research_schemas import (
     ResearchErrorResponse,
@@ -49,8 +53,56 @@ def research(request: ResearchRequest) -> ResearchResponse:
         ) from None
 
 
+@router.post("/research/stream")
+def research_stream(request: ResearchRequest) -> StreamingResponse:
+    """The same research as POST /research, sent while it runs (NDJSON lines).
+
+    {"type": "log", "line": ...} for each step summary as it finishes, then one
+    {"type": "result", "data": <POST /research body>} or
+    {"type": "error", "status": ..., "code": ..., "message": ...}.
+    Leaving the page does not stop the work: a finished answer is still cached.
+    """
+    events: queue.Queue = queue.Queue()
+
+    def work():
+        try:
+            response = run_research(
+                request, on_log=lambda line: events.put({"type": "log", "line": line})
+            )
+            events.put({"type": "result", "data": response.model_dump(mode="json")})
+        except ResearchFailure as exc:
+            events.put(
+                {
+                    "type": "error",
+                    "status": exc.status,
+                    "code": exc.code,
+                    "message": exc.message,
+                }
+            )
+        except Exception:
+            events.put(
+                {
+                    "type": "error",
+                    "status": 500,
+                    "code": "research_failed",
+                    "message": "리서치 처리 중 오류가 발생했습니다.",
+                }
+            )
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while True:
+            event = events.get()
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+            if event["type"] != "log":
+                return
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
 async def validation_error(request: Request, exc: RequestValidationError):
-    if request.url.path == "/research":
+    if request.url.path in ("/research", "/research/stream"):
         # Pydantic's default errors echo input, including forbidden secret fields.
         return JSONResponse(
             status_code=422,
