@@ -38,6 +38,9 @@ RUN python scripts/install_training_inputs.py --destination /app/runtime \
     && chown -R appuser:appuser /app/runtime
 ENV INVESTMENT_AI_HOME=/app/runtime
 ENV RESULTS_DIR=/results
+# /app is root-owned, so the research answer cache defaults to appuser's home.
+# Compose points it at a bind folder instead (RESEARCH_CACHE_DIR).
+ENV RESEARCH_CACHE_DIR=/home/appuser/research_cache
 # 추론은 CPU 1스레드로 충분하다. 수학 라이브러리가 코어 수만큼 작업 메모리를
 # 미리 잡지 않게 해 메모리가 적은 PC에서도 할당 실패를 줄인다.
 ENV OPENBLAS_NUM_THREADS=1 \

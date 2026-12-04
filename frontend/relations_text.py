@@ -55,6 +55,18 @@ def opposite_title(row):
     return "그나마 덜 같이 움직여요"
 
 
+def apart_groups(rows):
+    """The apart rows under their own direction titles, in the given order.
+
+    Each row is labeled by its own correlation, so a +0.80 ETF never sits under
+    "반대로 움직여요" just because the first row in the column is negative.
+    """
+    groups = {}
+    for row in rows:
+        groups.setdefault(opposite_title(row), []).append(row)
+    return list(groups.items())
+
+
 def conclusion(ticker, together, opposite):
     """One line a beginner can act on: why mixing ETFs lowers the swings."""
     me = ASSET_NAMES.get(ticker, ticker)

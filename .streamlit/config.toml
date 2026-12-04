@@ -1,19 +1,37 @@
 [theme]
-base = "light"
+baseRadius = "12px"
+buttonRadius = "12px"
+baseFontSize = 14
+headingFontSizes = ["27px", "19px", "16px", "15px", "14px", "13px"]
+showWidgetBorder = true
+
+# Light and dark are both defined, so the app follows the system setting and the
+# settings menu can switch between them. Korean market convention for up/down:
+# red = 상승·이익, blue = 하락·손실 (redColor / blueColor feed :red[] :blue[]).
+[theme.light]
 primaryColor = "#2f6fed"
 backgroundColor = "#f3f6fb"
 secondaryBackgroundColor = "#ffffff"
 textColor = "#1b2a41"
 borderColor = "#dbe3ee"
-showWidgetBorder = true
-baseRadius = "12px"
-buttonRadius = "12px"
-baseFontSize = 14
-headingFontSizes = ["27px", "19px", "16px", "15px", "14px", "13px"]
-chartCategoricalColors = ["#2f6fed", "#19b8a6", "#f2a33a", "#8b6fe8", "#e86a5c", "#7d8ea3"]
+redColor = "#e0383e"
+blueColor = "#2f6fed"
+chartCategoricalColors = ["#2f6fed", "#19b8a6", "#f2a33a", "#8b6fe8", "#7d8ea3", "#e0383e"]
+
+[theme.dark]
+primaryColor = "#6d9bff"
+backgroundColor = "#0f1622"
+secondaryBackgroundColor = "#182131"
+textColor = "#e4ebf5"
+borderColor = "#2b3a52"
+redColor = "#ff6b6f"
+blueColor = "#6d9bff"
+chartCategoricalColors = ["#6d9bff", "#3fd1bd", "#f5b85c", "#a990ff", "#9aabc0", "#ff6b6f"]
 
 [browser]
 gatherUsageStats = false
 
 [client]
-toolbarMode = "minimal"
+# "viewer" keeps the ⋮ menu's Settings (theme: system / light / dark) visible;
+# "minimal" hid it, so dark mode could only follow the OS.
+toolbarMode = "viewer"

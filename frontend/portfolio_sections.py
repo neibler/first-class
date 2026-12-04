@@ -16,8 +16,16 @@ from frontend.investment_client import (
     InvestmentAPIError,
     UnknownInvestmentSessionError,
 )
+from frontend.glossary import term
 from frontend.shap_explanations import ASSET_NAMES
-from frontend.ui import card, detail_link
+from frontend.ui import (
+    card,
+    detail_link,
+    down_color,
+    empty_state,
+    term_metric,
+    up_color,
+)
 from frontend.weight_format import format_weights, round_weights
 
 MARKET = "S&P500"
@@ -86,24 +94,23 @@ def trades_card(data, changes):
                 f"**{changes['rebalanced_days']}일** 비중을 조정했어요."
             )
             days, turnover, cost = st.columns(3)
-            days.metric("비중을 조정한 날", f"{changes['rebalanced_days']}일")
-            turnover.metric(
+            term_metric(
+                days,
+                "비중을 조정한 날",
+                "비중을 조정한 날",
+                f"{changes['rebalanced_days']}일",
+            )
+            term_metric(
+                turnover,
+                "하루 평균 거래 비중",
                 "하루 평균 거래 비중",
                 f"{changes['average_turnover']:.0%}",
-                help=(
-                    "비중을 조정한 날 하루에 포트폴리오의 몇 %를 사고팔았는지(회전율)입니다. "
-                    "100%면 판 금액과 산 금액을 합쳐 포트폴리오 전체만큼 거래한 셈입니다."
-                ),
             )
             spent = ((data or {}).get("metrics") or {}).get(
                 "total_cost_initial_capital"
             )
             if spent is not None:
-                cost.metric(
-                    "거래 비용 합계",
-                    f"원금의 {spent:.1%}",
-                    help="평가 기간에 사고팔며 낸 비용(수수료·슬리피지 가정)을 처음 투자금 대비로 나타낸 값입니다.",
-                )
+                term_metric(cost, "거래 비용 합계", "거래 비용", f"원금의 {spent:.1%}")
             if changes["events"]:
                 latest = changes["events"][0]
                 reasons = [REASONS.get(r, r) for r in latest["reasons"]]
@@ -143,17 +150,19 @@ def risk_card(data):
                 )
             benchmark = data.get("benchmark_metrics") or {}
             worst, swing = st.columns(2)
-            worst.metric(
+            term_metric(
+                worst,
+                "최대 하락폭",
                 "최대 하락폭",
                 f"{data['display_metrics']['mdd']:.2%}",
-                help="최고점에서 가장 많이 떨어졌던 폭입니다.",
             )
             if benchmark.get("max_drawdown") is not None:
                 market(worst, loss(benchmark["max_drawdown"]))
-            swing.metric(
+            term_metric(
+                swing,
                 "변동성 · 연환산",
+                "변동성",
                 f"{mine:.2%}" if mine is not None else "—",
-                help="수익률이 얼마나 크게 오르내렸는지를 1년 기준으로 나타낸 값입니다.",
             )
             if market_value is not None:
                 market(swing, f"{market_value:.2%}")
@@ -166,7 +175,15 @@ def why_changed(changes):
         if changes is None:
             return
         if not changes["events"]:
-            st.info("비중 변화 기록이 없습니다.")
+            empty_state(
+                "아직 비중을 바꾼 기록이 없어요. AI가 처음 비중을 정한 뒤 그대로 두고 있는 경우예요.",
+                icon="swap_horiz",
+                link=(
+                    "app_pages/portfolio.py",
+                    "지금 포트폴리오 구성 보기",
+                    "pie_chart",
+                ),
+            )
             return
         events = {event["date"]: event for event in changes["events"]}
         if len(events) < changes["rebalanced_days"]:
@@ -187,7 +204,7 @@ def why_changed(changes):
             st.markdown(line)
         with st.expander("자세히 보기 · 날짜별 비중 표"):
             if rows:
-                st.dataframe(rows, hide_index=True, height="content")
+                st.dataframe(colored_changes(rows), hide_index=True, height="content")
             else:
                 st.caption("표시 기준으로 비중이 바뀐 자산이 없습니다.")
             st.caption(
@@ -208,6 +225,20 @@ PLAIN_REASONS = {
     "mdd_stop": "손실이 커져서 안전장치(Safe-Guard)가 작동해 현금으로 바꿨어요.",
 }
 MOVED_SHOWN = 2  # names per line; the rest is counted ("외 1개")
+
+
+def colored_changes(rows):
+    """The change table with +%p in red and -%p in blue (display only)."""
+    import pandas as pd
+
+    def tone(value):
+        if value.startswith("+"):
+            return f"color: {up_color()}; font-weight: 600"
+        if value.startswith("-"):
+            return f"color: {down_color()}; font-weight: 600"
+        return ""
+
+    return pd.DataFrame(rows).style.map(tone, subset=["변화"])
 
 
 def plain_reason(reasons):
@@ -235,10 +266,12 @@ def moved_lines(rows):
     ups = [n for n in change if change[n] > 0]  # rows are already largest first
     downs = [n for n in change if change[n] < 0]
     lines = []
+    # Korean convention: red = 늘림(상승), blue = 줄임(하락); the marks keep the
+    # meaning for readers who cannot tell the colors apart.
     if ups:
-        lines.append(line("▲", "늘린 자산", ups))
+        lines.append(line(":red[▲]", "늘린 자산", ups))
     if downs:
-        lines.append(line("▼", "줄인 자산", downs))
+        lines.append(line(":blue[▼]", "줄인 자산", downs))
     return lines
 
 
@@ -374,17 +407,6 @@ def risk_summary(drop, swing):
     return None
 
 
-EXAMPLE_WON = 10_000_000  # "1,000만 원이었다면" — display only, no recalculation
-
-
-def won(rate):
-    """A loss rate as money on the example amount, rounded for reading."""
-    amount = EXAMPLE_WON * rate
-    return (
-        f"약 {amount / 10_000:,.0f}만 원" if amount >= 10_000 else f"약 {amount:,.0f}원"
-    )
-
-
 def meaning(column, level, less, same, more):
     """One plain line under a metric: what the number means next to the market."""
     if level:
@@ -392,63 +414,41 @@ def meaning(column, level, less, same, more):
 
 
 def daily_loss():
-    """VaR/CVaR folded away: explained in words, values and one reading each."""
-    with st.expander("자세히 보기 · 하루 예상 손실(VaR·CVaR)"):
-        try:
-            tail = insights_client.load_risk()
-        except APIError as exc:
-            st.caption(str(exc))
-            tail = None
-        if tail:
-            # The period first, so the numbers below are read against it.
-            st.caption(
-                f"VaR·CVaR: {tail['start']}~{tail['as_of']} "
-                f"{tail['observations']}거래일 실제 수익률 기준"
-            )
-        st.markdown(
-            "**VaR**는 '평소 나쁜 날, 하루에 얼마까지 잃었나'이고, "
-            "**CVaR**는 '그보다 더 나쁜 날에는 평균 얼마를 잃었나'입니다. "
-            "둘 다 평가 기간의 실제 하루 수익률로 계산한 과거 값이에요."
-        )
-        if not tail:
-            return
-        risk_label = f"{tail['level']:.0%}"
-        mine, spy = tail["portfolio"], tail["benchmark_risk"]
-        var, cvar = st.columns(2)
-        var.metric(
-            f"하루 예상 손실 · VaR {risk_label}",
-            loss(mine["var"]),
-            help=(
-                "평가 기간의 하루 수익률 중 나쁜 쪽 5% 경계입니다. "
-                "20일 중 19일은 하루 손실이 이 값보다 작았다는 뜻입니다."
-            ),
-        )
-        market(var, loss(spy["var"]))
-        meaning(
-            var,
-            compare(mine["var"], spy["var"]),
-            f"평소 나쁜 날의 손실이 {MARKET}보다 작았어요.",
-            f"평소 나쁜 날의 손실이 {MARKET}과 비슷했어요.",
-            f"평소 나쁜 날의 손실이 {MARKET}보다 컸어요.",
-        )
-        cvar.metric(
-            f"나쁜 날 평균 손실 · CVaR {risk_label}",
-            loss(mine["cvar"]),
-            help="하루 손실이 VaR보다 컸던 나쁜 날들의 평균 손실입니다.",
-        )
-        market(cvar, loss(spy["cvar"]))
-        meaning(
-            cvar,
-            compare(mine["cvar"], spy["cvar"]),
-            f"아주 나쁜 날의 손실도 {MARKET}보다 작았어요.",
-            f"아주 나쁜 날의 손실은 {MARKET}과 비슷했어요.",
-            f"아주 나쁜 날의 손실은 {MARKET}보다 컸어요.",
-        )
-        if (mine["var"] or 0) > 0 and (mine["cvar"] or 0) > 0:
-            st.caption(
-                f"1,000만 원이었다면 평소 나쁜 날 하루 {won(mine['var'])}, "
-                f"아주 나쁜 날에는 평균 {won(mine['cvar'])}을 잃은 셈이에요."
-            )
+    """VaR/CVaR shown directly: the underlined terms explain them on hover, so
+    the old fold-out and its explanation paragraph are gone."""
+    try:
+        tail = insights_client.load_risk()
+    except APIError as exc:
+        st.caption(str(exc))
+        return
+    # The period first, so the numbers below are read against it.
+    st.caption(
+        f"VaR·CVaR: {tail['start']}~{tail['as_of']} "
+        f"{tail['observations']}거래일 실제 수익률 기준"
+    )
+    risk_label = f"{tail['level']:.0%}"
+    mine, spy = tail["portfolio"], tail["benchmark_risk"]
+    var, cvar = st.columns(2)
+    term_metric(var, f"하루 예상 손실 · VaR {risk_label}", "VaR", loss(mine["var"]))
+    market(var, loss(spy["var"]))
+    meaning(
+        var,
+        compare(mine["var"], spy["var"]),
+        f"평소 나쁜 날의 손실이 {MARKET}보다 작았어요.",
+        f"평소 나쁜 날의 손실이 {MARKET}과 비슷했어요.",
+        f"평소 나쁜 날의 손실이 {MARKET}보다 컸어요.",
+    )
+    term_metric(
+        cvar, f"나쁜 날 평균 손실 · CVaR {risk_label}", "CVaR", loss(mine["cvar"])
+    )
+    market(cvar, loss(spy["cvar"]))
+    meaning(
+        cvar,
+        compare(mine["cvar"], spy["cvar"]),
+        f"아주 나쁜 날의 손실도 {MARKET}보다 작았어요.",
+        f"아주 나쁜 날의 손실은 {MARKET}과 비슷했어요.",
+        f"아주 나쁜 날의 손실은 {MARKET}보다 컸어요.",
+    )
 
 
 def portfolio_risk(data):
@@ -471,8 +471,9 @@ def portfolio_risk(data):
         # The portfolio page lets the user pick a shorter period; this page
         # always uses the whole evaluation, so the dates stay visible.
         st.caption(
-            f"평가 기간 전체({start} ~ {end}) 기준 · 현재 낙폭만 마지막 날 · "
-            f"숫자 아래 회색 글씨는 {MARKET}"
+            f"평가 기간 전체({start} ~ {end}) 기준 · {term('현재 낙폭')}만 마지막 날 · "
+            f"숫자 아래 회색 글씨는 {MARKET} · 점선 밑줄 용어에 마우스를 올리면 뜻이 보여요",
+            unsafe_allow_html=True,
         )
         if data["stopped"] or data.get("safeguard_triggered"):
             st.warning("손실 제한 안전장치(Safe-Guard)가 작동해 현금으로 바꿨어요.")
@@ -481,26 +482,15 @@ def portfolio_risk(data):
                 "Safe-Guard 미작동 · 손실 제한 안전장치는 이 기간에 작동하지 않았어요."
             )
         worst, now, swing = st.columns(3)
-        worst.metric(
-            "최대 하락폭 · MDD",
-            f"{result['mdd']:.2%}",
-            help=(
-                "평가 기간에 최고점 대비 가장 많이 떨어진 폭입니다. "
-                f"가장 많았을 때 1,000만 원이었다면, 거기서 {won(abs(result['mdd']))}이 "
-                "줄어든 셈이에요."
-            ),
-        )
+        term_metric(worst, "최대 하락폭 · MDD", "MDD", f"{result['mdd']:.2%}")
         if market_mdd is not None:
             market(worst, loss(market_mdd))
-        now.metric(
-            "현재 낙폭",
-            f"{result['current_drawdown']:.2%}",
-            help=f"마지막 날({end}) 최고점 대비 얼마나 내려와 있는지입니다.",
-        )
-        swing.metric(
+        term_metric(now, "현재 낙폭", "현재 낙폭", f"{result['current_drawdown']:.2%}")
+        term_metric(
+            swing,
             "변동성 · 연환산",
+            "변동성",
             f"{volatility:.2%}" if volatility is not None else "—",
-            help="수익률이 얼마나 크게 오르내렸는지를 1년 기준으로 나타낸 값입니다.",
         )
         if market_volatility is not None:
             market(swing, f"{market_volatility:.2%}")
@@ -508,7 +498,11 @@ def portfolio_risk(data):
 
     with card("drawdown"):
         st.subheader("하락폭 추이")
-        st.caption("하락폭은 내 돈이 가장 많았던 때보다 그날 얼마나 줄어 있었는지예요.")
+        st.caption(
+            f"{term('최대 하락폭', '하락폭')}은 내 돈이 가장 많았던 때보다 "
+            "그날 얼마나 줄어 있었는지예요.",
+            unsafe_allow_html=True,
+        )
         st.caption(
             "예: 최고 110만 원이었다가 그날 99만 원이면 −10%, "
             "0%는 최고 기록을 새로 쓴 날이에요."

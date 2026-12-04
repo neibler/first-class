@@ -22,12 +22,14 @@ def find_bash():
         return shutil.which("bash")
     git = shutil.which("git")
     if git:
-        for candidate in (
-            Path(git).parents[1] / "bin" / "bash.exe",
-            Path(git).parents[1] / "usr" / "bin" / "bash.exe",
-        ):
-            if candidate.is_file():
-                return str(candidate)
+        # git.exe sits in Git\cmd or, on some installs, Git\mingw64\bin.
+        for root in Path(git).parents[1:3]:
+            for candidate in (
+                root / "bin" / "bash.exe",
+                root / "usr" / "bin" / "bash.exe",
+            ):
+                if candidate.is_file():
+                    return str(candidate)
     return None
 
 
@@ -91,6 +93,22 @@ def test_copies_once_then_reports_up_to_date(dirs):
     assert (target / ".source").exists()
     second = run(posix(source), posix(target))
     assert second.returncode == 0 and "up to date" in second.stdout
+
+
+def test_same_size_change_within_one_second_is_copied(dirs):
+    # The stamp keeps subsecond time: a same-size DB replaced within the same
+    # second must still be copied, not reported as up to date.
+    source, target = dirs
+    db = source / "chroma.sqlite3"
+    os.utime(db, ns=(1_700_000_000_100_000_000,) * 2)
+    first = run(posix(source), posix(target))
+    assert first.returncode == 0, first.stdout + first.stderr
+    db.write_text("DB", encoding="utf-8")  # same size, new content
+    os.utime(db, ns=(1_700_000_000_600_000_000,) * 2)  # same whole second
+    second = run(posix(source), posix(target))
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "copying news DB" in second.stdout
+    assert (target / "chroma.sqlite3").read_text(encoding="utf-8") == "DB"
 
 
 def test_failed_copy_fails_the_initializer(dirs, tmp_path):

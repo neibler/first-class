@@ -50,6 +50,20 @@ def test_similar_question_needs_the_threshold(tmp_path):
     assert cache.lookup("반도체 SMH 뉴스", "2025-04-10", "ctx") is None
 
 
+def test_expired_best_match_falls_through_to_a_live_one(tmp_path):
+    # A ranks first but its answer expired (index entries live longer); B is
+    # still similar enough and alive, so it is used instead of a paid run.
+    cache = ResearchCache(tmp_path, embed=words, threshold=0.95)
+    cache.save("금 GLD 위험", "2025-04-10", "ctx", PAYLOAD)
+    cache.save("금 금 GLD GLD 위험 위험 뉴스", "2025-04-10", "ctx", PAYLOAD)
+    for key in list(cache.store.iterkeys()):
+        if key.startswith("answer:") and cache.store[key]["question"] == "금 GLD 위험":
+            del cache.store[key]
+    hit = cache.lookup("GLD 금 위험은 뭐야", "2025-04-10", "ctx")
+    assert hit is not None
+    assert hit[1:] == ("similar", "금 금 GLD GLD 위험 위험 뉴스")
+
+
 def test_missing_embedding_model_keeps_the_exact_step(tmp_path):
     def broken(text):
         raise RuntimeError("no model")
