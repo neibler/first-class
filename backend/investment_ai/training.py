@@ -12,6 +12,8 @@ from stable_baselines3.common.monitor import Monitor
 from .settings import SCHEMA_VERSION, SOURCE_DIR, write_json, risk_score_enabled
 from .data_loader import fingerprint
 from .portfolio_env import PortfolioEnv
+from .portfolio_env import DecisionStepEnv  # ✅【추가 · 납품판】④ 학습 1스텝 = 결정 1회
+from .group_features import STATE_NAMES  # ✅【추가 · 납품판】24차원 입력 이름
 from .preprocessing import FeatureScaler
 from .records import asset_rows
 from .baseline_execution import policy_for
@@ -43,27 +45,32 @@ class HistoryCallback(BaseCallback):
 
     def _on_step(self):
         for info, done in zip(self.locals["infos"], self.locals["dones"]):
-            row = {
-                k: v
-                for k, v in info.items()
-                if k not in ("terminal_observation", "episode", "TimeLimit.truncated")
-            }
-            row = {"training_step": self.num_timesteps, "episode": self.episode, **row}
-            if self.writer is None:
-                self.writer = csv.DictWriter(self.handle, fieldnames=list(row))
-                if self.path.stat().st_size == 0:
-                    self.writer.writeheader()
-            self.writer.writerow(row)
-            for asset_row in asset_rows(row, self.assets):
-                if self.asset_writer is None:
-                    self.asset_writer = csv.DictWriter(
-                        self.asset_handle, fieldnames=list(asset_row)
-                    )
-                    if self.asset_path.stat().st_size == 0:
-                        self.asset_writer.writeheader()
-                self.asset_writer.writerow(asset_row)
+            # ✅【추가 · 납품판】④ 결정 1회 안에 여러 날이 들어 있으면 하루씩 기록 (원본: 하루 1줄)
+            for day in info.get("daily_history", [info]):
+                self._write_day(day)
             self.episode += int(done)
         return True
+
+    def _write_day(self, info):
+        row = {
+            k: v
+            for k, v in info.items()
+            if k not in ("terminal_observation", "episode", "TimeLimit.truncated")
+        }
+        row = {"training_step": self.num_timesteps, "episode": self.episode, **row}
+        if self.writer is None:
+            self.writer = csv.DictWriter(self.handle, fieldnames=list(row))
+            if self.path.stat().st_size == 0:
+                self.writer.writeheader()
+        self.writer.writerow(row)
+        for asset_row in asset_rows(row, self.assets):
+            if self.asset_writer is None:
+                self.asset_writer = csv.DictWriter(
+                    self.asset_handle, fieldnames=list(asset_row)
+                )
+                if self.asset_path.stat().st_size == 0:
+                    self.asset_writer.writeheader()
+            self.asset_writer.writerow(asset_row)
 
     def _on_training_end(self):
         self.handle.close()
@@ -73,17 +80,23 @@ class HistoryCallback(BaseCallback):
 
 
 def feature_names(data, config):
-    names = [
-        f"log_return_lag_{lag}_{a.lower()}"
-        for lag in range(config["lookback"] - 1, -1, -1)
-        for a in data.assets
-    ]
-    for kind in ["rsi_div_100", "macd", "current_weight"]:
-        names.extend(f"{kind}_{a.lower()}" for a in data.assets)
-    names.extend(f"macro_{name}" for name in data.macros)
-    if risk_score_enabled(config):
-        names.extend(f"risk_score_{a.lower()}" for a in data.assets)
-    return names + ["drawdown", "mdd", "rebalance_phase"]
+    # ┏━━━━━━━━━━━━━━━━━━ ✂️【삭제 · GitHub 원본】② 입력 이름 ━━━━━━━━━━━━━━━━
+    # ┃ names = [
+    # ┃     f"log_return_lag_{lag}_{a.lower()}"
+    # ┃     for lag in range(config["lookback"] - 1, -1, -1)
+    # ┃     for a in data.assets
+    # ┃ ]
+    # ┃ for kind in ["rsi_div_100", "macd", "current_weight"]:
+    # ┃     names.extend(f"{kind}_{a.lower()}" for a in data.assets)
+    # ┃ names.extend(f"macro_{name}" for name in data.macros)
+    # ┃ if risk_score_enabled(config):
+    # ┃     names.extend(f"risk_score_{a.lower()}" for a in data.assets)
+    # ┃ return names + ["drawdown", "mdd", "rebalance_phase"]
+    # ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # ┏━━━━━━━━━━━━━━━━━━ ✅【추가 · 납품판】24차원 입력 이름 ━━━━━━━━━━━━━━━━━━━━
+    # ┃ portfolio_env.observation_at 의 순서와 1:1로 대응; SHAP 설명도 이 이름을 사용
+    return list(STATE_NAMES)
+    # ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 
 def schema_for(data, config):
@@ -108,17 +121,24 @@ def schema_for(data, config):
         "lookback": config["lookback"],
         "observation_lag": config["observation_lag"],
         "observation_size": len(feature_names(data, config)),
+        # ┏━━━━━━━━━━━━━━━━ ✂️【삭제 · GitHub 원본】입력 블록 순서 ━━━━━━━━━━━━━━━
+        # ┃ "order": [
+        # ┃     "log_return_history", "rsi_div_100", "macd", "weights", "macro",
+        # ┃     *(["risk_score"] if risk_score_enabled(config) else []),
+        # ┃     "drawdown", "mdd", "rebalance_phase",
+        # ┃ ],
+        # ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        # ┏━━━━━━━━━━━━━━━━ ✅【추가 · 납품판】입력 블록 순서 + 액션 설명 ━━━━━━━━━━━
         "order": [
-            "log_return_history",
-            "rsi_div_100",
-            "macd",
-            "weights",
-            "macro",
-            *(["risk_score"] if risk_score_enabled(config) else []),
-            "drawdown",
-            "mdd",
-            "rebalance_phase",
+            "group_trend_21_63_126",   # 9：3개 바구니 × 3개 기간의 추세
+            "group_volatility",        # 3：3개 바구니의 변동성
+            "group_max_risk_score",    # 3：3개 바구니의 최고 뉴스 리스크 점수
+            "group_weights",           # 3：3개 바구니가 현재 차지하는 비중
+            "drawdown_x5_and_cash",    # 2：낙폭, 현금
+            "approved_gap",            # 4：승인 목표와 실제 보유 비중의 차이
         ],
+        "action": ["stock_residual", "commodity_residual"],   # AI의 숫자 2개
+        # ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     }
 
 
@@ -178,16 +198,21 @@ def train_model(data, config, train_end, seed, output, resume=None, run_spec=Non
     from .bundle_inputs import preserve_inputs
 
     preserve_inputs(output, data, config, run_spec, resume)
-    env = Monitor(
-        PortfolioEnv(
-            data,
-            {**config, "window_id": config.get("window_id", "standalone") + "_train"},
-            end=train_end,
-            scaler=scaler,
-            training=True,
-        ),
-        str(output / "monitor.csv"),
+    # ┏━━ ✂️【삭제 · GitHub 원본】
+    # ┃ env = Monitor(PortfolioEnv(data, {...}, end=train_end, scaler=scaler, training=True), str(output / "monitor.csv"))
+    # ┗━━ ✂️ 삭제 끝
+    # ┏━━ ✅【추가 · 납품판】④ train_on_rebalance_days 가 true 이면 「결정하는 날」만 학습 스텝으로 셈
+    env = PortfolioEnv(
+        data,
+        {**config, "window_id": config.get("window_id", "standalone") + "_train"},
+        end=train_end,
+        scaler=scaler,
+        training=True,
     )
+    if config.get("train_on_rebalance_days", False):
+        env = DecisionStepEnv(env)
+    env = Monitor(env, str(output / "monitor.csv"))
+    # ┗━━ ✅ 추가 끝
     if resume:
         model = load_model(
             checkpoint_path / "model.zip",

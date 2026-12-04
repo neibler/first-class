@@ -119,5 +119,16 @@
       "test_start": "2026-01-02",
       "test_end": "2026-09-30"
     }
-  ]
+  ],
+  "execution_policy": "executed_drift_prioritized_cash_v3",
+  "max_rebalance_turnover": 0.15,
+  "buy_threshold": 0.05,
+  "sell_threshold": 0.03,
+  "portfolio_distance_threshold": 0.1,
+  "initial_entry_full_entry": true,
+  "risk_event_policy": "E2",
+  "risk_event_trigger_threshold": 0.7,
+  "risk_event_rearm_threshold": 0.65,
+  "softmax_temperature": 3.0,
+  "max_asset_target_weight": 0.4
 }

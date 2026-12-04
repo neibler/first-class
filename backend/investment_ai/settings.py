@@ -13,7 +13,16 @@ ROOT = (
     .resolve()
 )
 SCHEMA_VERSION = 3
-REWARDS = ("return", "sharpe", "return_mdd", "portfolio_return", "rolling_sharpe")
+REWARDS = (
+    "return",
+    "sharpe",
+    "return_mdd",
+    "return_mdd_incremental",
+    "portfolio_return",
+    "rolling_sharpe",
+    # ✅【추가 · 납품판】"relative_return": 「AI가 아무것도 안 할 때」보다 더 번 부분
+    "relative_return",
+)
 
 
 def read_config(path=None):
@@ -31,8 +40,25 @@ def risk_score_enabled(config):
     return value
 
 
+def softmax_temperature(config):
+    value = config.get("softmax_temperature", 1.0)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not np.isfinite(value)
+        or value < 1.0
+    ):
+        raise ValueError("softmax_temperature must be finite and at least 1")
+    return float(value)
+
+
 def validate_config(c, *, completed_steps=0):
     risk_score_enabled(c)
+    softmax_temperature(c)
+    # ✅【수정 · 납품판】④ 24차원 입력(납품판)에는 decision state 칸이 없으므로 「PPO 전용」 조건만 검사
+    # ┃ 이전: not include_decision_state or model_type != "ppo" 이면 오류
+    if c.get("train_on_rebalance_days", False) and c.get("model_type", "ppo") != "ppo":
+        raise ValueError("Decision-step training requires PPO")
     from .rebalancing import validate_rebalancing
 
     validate_rebalancing(c)
