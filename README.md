@@ -1,328 +1,268 @@
-## 학습된 모델로 바로 실행
+# ✈️ FIRST CLASS
 
-팀 공유 모델과 입력 데이터가 포함되어 있습니다. 재학습 없이 실행하려면 [shared/README.md](shared/README.md)를 따라 주세요.
+**강화학습 AI가 ETF 15개를 운용하고, 초보 투자자도 "왜 그렇게 굴렸는지" 이해할 수 있게 보여 주는 로보어드바이저 대시보드**
 
-# First Class 로보어드바이저
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?logo=streamlit&logoColor=white)
+![Stable-Baselines3](https://img.shields.io/badge/RL-PPO%20(Stable--Baselines3)-6E4C9F)
+![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?logo=langchain&logoColor=white)
+![Claude](https://img.shields.io/badge/Claude%20API-D97757?logo=anthropic&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker%20Compose-2496ED?logo=docker&logoColor=white)
+[![CI](https://github.com/neibler/first-class/actions/workflows/ci.yml/badge.svg)](https://github.com/neibler/first-class/actions/workflows/ci.yml)
 
-FastAPI 앱 생성 함수에서 투자 모델 생명주기를 관리하고 투자·리서치 API를 제공합니다.
-포트폴리오와 강화학습 성과는 투자 HTTP API(활성 모델)를 사용하며, SHAP은 저장된 실제 모델 설명을 조회합니다.
-화면은 일반 투자자용 메뉴 4개(포트폴리오 / ETF 분석 / 운용 리포트 / AI 도우미)로 구성합니다.
-SHAP·상관관계·전략 성과 비교·ANOVA 검증 등은 각 메뉴의 버튼으로 여는 상세 화면이며 모두 HTTP API를 사용합니다.
-`/health`는 서버 연결 및 투자 모델 로드 상태를, `/ready`는 투자 모델 준비 상태를 반환합니다.
-모델이 없으면 포트폴리오는 준비 부족을 안내하며 샘플 성공으로 대체하지 않습니다.
-`POST /research`는 기존 뉴스 에이전트와 연결되며 서버의 Claude 키, 기존 DB,
-로컬 임베딩 모델이 필요합니다. 실제 Claude·DB 전체 실행과 5초 성능은 미검증입니다.
-투자는 `/optimize`·`/backtest`를 사용합니다. 저장된 성과·SHAP 결과는 `/performance/*`에서
-조회할 수 있으며 화면 연결 상태와 실행 방법은 [성능 분석 안내](backend/performance/README.md)를 따릅니다.
+> 공개 배포 주소는 없습니다. 아래 [실행 방법](#실행-방법)으로 로컬 Docker에서 실행합니다.
 
-투자 추론의 연속 요청·재시도는 [세션 및 체결 확인 계약](docs/INFERENCE_SESSIONS.md)에 따라 `session_token`을 전달합니다.
+![포트폴리오 화면](docs/images/portfolio.png)
 
-활성 모델의 저장 데이터를 읽는 대시보드용 API도 제공합니다(`backend/insights_api.py`, 학습·예측 없음).
+---
 
-| API | 내용 |
+## 프로젝트 개요
+
+| 항목 | 내용 |
 | --- | --- |
-| `GET /risk?observations=` | 백테스트 일별 수익률 기준 1일 VaR·CVaR 95%(`backend/performance/metrics.py` 정의 사용. 양수는 손실 크기이며, 구간의 가장 나쁜 5% 날도 이득이면 음수). 비교 전략(기본 SPY 매수 후 보유) 값 포함 |
-| `GET /rebalancing?observations=&limit=&min_change=` | 모델이 비중을 조정한 날짜별 이전·이후 비중과 변화, 조정 이유 코드. 최근 날짜부터, 기본 1%p 미만 변화는 생략 |
-| `GET /assets/{ticker}/history?observations=` | 모델 학습 입력의 ETF별 종가, 누적 수익률(기간 첫날 0%), RSI, MACD. 기본 252거래일. `INVESTMENT_AI_DATA`로 시장 데이터를 바꿔 실행 중이면 학습 입력이 아니므로 503 |
+| 과정 | 서강대학교 산학 캡스톤 |
+| 기간 | 2026-09-23 ~ 2026-12-16 |
+| 인원 | 5명 |
+| 주제 | 에이전틱 RAG 및 강화학습 기반 통합 자율 로보어드바이저 |
 
-## Docker 실행
+**개발 배경**
+AI가 포트폴리오를 추천해도 초보 투자자는 "TLT가 뭔데 이만큼 넣었지?", "금리가 오르면 어떻게 되지?" 같은 의문이 남습니다.
+FIRST CLASS는 강화학습 AI가 주식·채권·금·원자재·부동산 ETF 15개와 현금의 비중을 정해 운용하고,
+**그 결과와 이유를 쉬운 말로 보여 주는 설명 가능한 로보어드바이저**를 목표로 했습니다.
+과거 데이터로 돌려 본 교육용 모의 운용이며 실제 주문은 나가지 않습니다.
 
-Docker Desktop의 Linux 컨테이너 엔진과 Docker Compose v2가 필요합니다.
-저장소 루트에서 실행합니다. 기본 실행에 `.env`나 API 키는 필요하지 않습니다.
+**모의 운용 결과** (2025-12-31 ~ 2026-09-30, FINAL2026 PPO)
 
-```bash
-docker compose up --build -d --wait --wait-timeout 120
-docker compose ps
-```
-
-| 접속 대상 | 기본 주소 |
-| --- | --- |
-| Streamlit UI | http://localhost:8501 |
-| API 상태 | http://localhost:8000/health |
-| Swagger UI | http://localhost:8000/docs |
-
-API 이미지는 빌드할 때 Git에 포함된 팀 공유 모델(`shared/trained_models.zip`)을 검증 후 설치하고,
-`config/serving.json`이 가리키는 모델(현재 PPO FINAL2026)을 시작 시 로드합니다.
-별도 모델 설치나 재학습은 필요 없습니다. 공유 모델이 바뀌면 `--build`로 이미지를 다시 만듭니다.
-메모리 사용을 줄이기 위해 컨테이너의 수학 라이브러리 스레드는 1개로 제한합니다.
-Docker로 실행할 때는 `python local_run.py api`로 띄운 서버를 꺼 두세요(8000 포트가 겹칩니다).
-
-화면 하단의 `API 준비 상태`를 펼치면
-실제 API 연결 상태와 모델 로드 여부를 확인할 수 있습니다.
-`연결 상태 새로고침` 버튼으로 다시 조회합니다.
-컨테이너 내부에서는 dashboard가 `http://api:8000`으로 HTTP 요청합니다.
-
-### 강화학습 성과
-
-`http://localhost:8501/performance`는 활성 투자 모델의 `GET /backtest`를 비교 전략마다 한 번씩 조회해
-PPO와 S&P500(SPY 매수 후 보유)·동일가중(리밸런싱)·동일가중(매수 후 보유)의 누적수익률과 성과지표를 비교합니다.
-활성 모델은 `config/serving.json`이 정하며, 설치는 [공유 모델 안내](shared/TRAINED_MODELS.md)를 따릅니다.
-투자 모델이 로드되어 있어야 하며, 모델이 없으면 준비 안내가 표시됩니다.
-값은 서버 계산값이며 화면에서 다시 계산하지 않습니다. 저장되지 않은 비교 전략은 안내 후 제외합니다.
-MVO 비교, 12개 지표, Walk-Forward 구간별 결과와 학습 곡선은 이 API가 제공하지 않아 표시하지 않습니다.
-
-왼쪽 메뉴 4개로 이동합니다. 메뉴 화면은 초보자용 요약만 보여 주고, 자세한 내용은 버튼으로 여는 상세 화면 7개에 있습니다
-("○○ 화면으로 돌아가기"로 닫음). 포트폴리오는 "지금 내 상태", ETF 분석은 "ETF 하나", 운용 리포트는 "그동안의 과정"을 봅니다.
-
-| 메뉴 | 바로 보이는 내용 | 버튼으로 여는 상세 화면 |
-|---|---|---|
-| 포트폴리오 | 분석 기간(1·3·6개월, 데이터가 있으면 1년 단위, 전체), 누적 수익률(비행 경로 재생), 보유 ETF 구성(도넛·표에 마우스를 올리면 비중, 누르면 짧은 ETF 소개), 핵심 지표 3개 | — (ETF를 누르면 ETF 분석으로 이동 버튼) |
-| ETF 분석 | ETF 선택 → 질문형 카드 3개: AI는 왜 이 비중을 정했나요?(가장 최근 결정) / 가격은 어떻게 움직였나요? / 다른 자산과 같이 움직이나요? | AI 판단 근거(SHAP, 결정일 선택), 가격·지표 상세(RSI·MACD), 자산 관계 상세 |
-| 운용 리포트 | 질문형 카드 3개: AI는 언제, 왜 사고팔았나요?(조정 일수·회전율·거래 비용) / 얼마나 오르내렸나요?(S&P500 대비 한 줄 결론) / 단순한 방법보다 나았나요? | 사고판 내역, 위험 지표 상세(VaR·CVaR·하락폭 추이·계산 가정), 전략 성과 비교, ANOVA 검증 |
-| AI 도우미 | 추천 질문, 질문·기준일 입력, 채팅 모양의 답변(출처·위험 태그는 펼침) | — |
-
-ETF 분석과 그 상세 화면은 고른 ETF·기간·결정일을 서로 기억합니다(다른 화면에 다녀와도 유지).
-
-최대 하락폭과 VaR·CVaR 손실은 모든 화면에서 음수로 표시합니다. 비중 표는 표시 합계가 100%(변화는 0%p)가 되도록
-반올림을 맞춥니다(최대 잔여 방식, 화면 표시만 조정). 뉴스 리스크 연동과
-비중 조정 이유를 쉬운 문장으로 풀어 주는 설명은 서버 API가 준비된 뒤 추가합니다. 화면 아래 "API 준비 상태"에서 서버 연결과 모델 로드 여부를 확인합니다.
-`비행 경로 재생`은 브라우저에서만 실행되며 OS의 동작 감소 설정을 따릅니다.
-
-`에이전트 리서치`에서 질문과 기준일(기본 `2025-04-10`)을 입력하고 **분석 실행**을 누릅니다.
-현재 공유 DB는 2023~2025년 자료이며 범위 밖 기준일은 경고하지만 요청을 제한하지 않습니다.
-기본 Compose는 키·DB·임베딩을 연결하지 않으므로 정상 질문에는 **서버 API 키 미설정** 안내가 표시됩니다.
-빈 질문은 입력 오류 안내가 표시됩니다. 실제 분석 준비가 끝난 서버에 연결하면 답변·원문 출처·위험 태그와
-완료 후 실행 요약이 표시됩니다. 실패를 샘플 성공 결과로 대체하지 않습니다.
-
-## Python 직접 실행
-
-### ANOVA 결과 연결
-
-ANOVA 화면은 `GET /performance/statistics`로 저장된 검증 결과를 조회합니다.
-서버에 `<결과 폴더>/statistics/anova.json`이 필요하며, 조회에는 모델·API 키가 필요하지 않습니다.
-팀원이 생성한 기존 결과를 사용합니다. 결과를 만들거나 재학습하는 기능은 화면에 포함하지 않습니다.
-
-Python 서버는 실행 전에 결과 폴더를 설정합니다:
-
-```powershell
-$env:RESULTS_DIR = (Resolve-Path runtime/results).Path
-```
-
-Docker는 기존 로컬 실행 설정의 `api.volumes`에 결과 폴더를 `/results`로 읽기 전용 연결합니다.
-예: `./runtime/results:/results:ro`. 기존 설정과 결과 파일을 보존하고 개인 절대 경로를
-공용 Compose에 넣지 않습니다. 컨테이너 내부 `RESULTS_DIR`는 `/results`입니다.
-
-`/performance/health`의 `available.statistics=true`와 `/performance/statistics`의
-HTTP 200을 확인한 뒤 `/anova` 화면을 엽니다. 파일이 없으면 503 안내가 표시됩니다.
-투자 모델 미로드나 SHAP 미준비로 전체 `ready=false`여도 ANOVA 조회는 가능합니다.
-
-One-way 2종·Two-way의 F값, p값, η²와 그룹 요약, 요인별 Tukey 결과를 표시합니다.
-계산 불가는 `—`, 미제공 검증은 별도 안내하며 새로고침으로 최신 파일을 다시 조회합니다.
-평가 기간은 통계 응답에 없으므로 표시하지 않습니다. 표본 출처와 가정 점검은 상세 영역에서 확인합니다.
-
-### 실행 명령
-
-저장소 루트에서 의존성을 설치한 뒤 두 터미널에서 실행합니다.
-Python 3.12와 활성화된 가상환경을 권장합니다. 아래 설치에는 개발 검사 도구가 포함됩니다.
-화면 실행만 필요하면 `requirements.txt`를 사용합니다.
-
-```powershell
-python -m pip install -r requirements-dev.txt
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
-
-직접 Uvicorn으로 실행해도 `INVESTMENT_AI_HOME`이 없으면 저장소의 `runtime/`을
-사용합니다. 공유 모델 설치·활성화, `--all-shared` SHAP 계산 및
-`/performance/model-shap`은 같은 기본 경로를 사용합니다. 별도 배포 경로를
-사용하면 서버 시작 전에 `INVESTMENT_AI_HOME`을 지정하세요. 명시한 절대·상대
-경로는 유지되며, 상대 경로는 실행 작업 폴더 기준입니다. 다른 폴더에 모델을
-설치했다면 그 경로를 지정하고 `--destination`도 동일하게 설정하세요.
-
-
-```powershell
-python -m streamlit run frontend/app.py --server.port 8501
-```
-
-기존 가상환경이 있다면 `python` 대신 `.venv/Scripts/python`을 사용합니다.
-
-## 뉴스 리서치 API
-
-저장소 루트에서 실행합니다. 이미 의존성이 설치됐다면 재설치하지 않습니다.
-새 환경에서는 `backend/requirements.txt`와 `backend/news_research/requirements.txt`가 필요합니다.
-루트 `.env` 또는 프로세스 환경 변수에 `ANTHROPIC_API_KEY`를 설정합니다.
-키를 저장소·로그·요청 본문에 넣지 않습니다.
-
-```powershell
-# 선택: 기본 DB 경로. 프로젝트 루트를 기준으로 해석합니다.
-$env:NEWS_CHROMA_PATH = "data/processed/news/chroma"
-.venv/Scripts/python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
-```
-
-Swagger: http://127.0.0.1:8000/docs → `POST /research` → Try it out.
-
-```json
-{"question": "최근 QQQ 위험?", "as_of": "2025-04-10"}
-```
-
-- 질문은 앞뒤 공백 정리 후 1~2,000자, 기준일은 필수 `YYYY-MM-DD`입니다.
-  현재 데모 DB 범위(2023~2025)를 API의 날짜 제한으로 고정하지 않습니다.
-- 키가 없으면 `503`, `detail.code: research_key_missing`을 반환합니다.
-  키·DB 없이도 `/health`, `/docs`, `/openapi.json`은 동작합니다.
-- DB 디렉터리 바로 아래 `chroma.sqlite3`와 기존 인덱스 폴더가 있어야 합니다.
-  `chroma/chroma`를 사용하지 않으며 API가 빈 DB·컬렉션을 만들지 않습니다.
-- Chroma 기본 `all-MiniLM-L6-v2` ONNX 모델 캐시를 서버에 미리 준비해야 합니다.
-  요청 중 자동 모델 다운로드는 하지 않습니다. DB·모델 파일은 재생성하지 않습니다.
-- 응답은 `status`, `answer`, `sources`, `risk_tags`, `plan`, `log`,
-  `question`, `as_of`, `disclaimer`를 포함합니다. `log`는 완료 후 실행 요약입니다.
-- Docker 이미지는 투자·뉴스 의존성과 API 모듈을 포함합니다. 투자 추론은 CPU를 사용합니다.
-  기본 Compose에는 사용자 모델·뉴스 DB·임베딩 캐시·키를 연결하지 않습니다.
-  실제 실행용 데이터와 캐시 연결은 [리서치 실행 안내](RESEARCH_INTEGRATION.md)를 참고합니다.
-
-Streamlit은 기존 `API_BASE_URL`로만 요청하며 모델이나 API 키를 다루지 않습니다.
-폼 제출 시 마지막 성공 결과와 질문·기준일이 같으면 HTTP 호출 없이 재사용하고, 다르면 POST를 한 번 보냅니다.
-질문은 앞뒤 공백만 제거해 정확히 비교합니다. 자동 재시도하지 않습니다. 결과·오류와 제출 당시 질문·기준일은
-현재 브라우저 세션에 보존하므로 페이지 이동이나 화면 재실행만으로 분석을 다시 요청하지 않습니다.
-마지막 성공 결과는 세션별 한 개뿐이며, 오류·근거 부족은 이 보관값을 덮어쓰지 않습니다.
-A 성공 후 B 실패 시 화면에는 B의 실패를 표시하며, A를 다시 제출하면 보관한 A를 재사용합니다.
-입력 수정 후 실행·오류 재시도는 **분석 실행**을 명시적으로 누릅니다. 처리 중에도 버튼은 비활성화하지 않지만,
-Streamlit 실행 상황에 따라 재클릭이 즉시 전달되지 않을 수 있습니다. `research_busy`이면 잠시 후 다시 시도합니다.
-새로고침·연결 종료·서버 재시작 이후 영구 보존은 보장하지 않습니다. API 주소 변경을 확인하면 재사용값을 비우며,
-같은 주소의 데이터·모델 변경은 감지할 수 없으므로 실행 환경이 고정됐다는 전제입니다. 환경 변경 시 세션을 초기화합니다.
-서버의 단계별 90초 예산을 고려해 리서치 응답 읽기 timeout은 120초로 두며, health의 3초와 분리합니다.
-재클릭·클라이언트 timeout·페이지 이동은 서버 분석 취소나 재시작을 보장하지 않습니다. 실제 5초 성능은 미검증입니다.
-
-오류 코드, 시간 제한, 비용 없는 검사와 키 준비 후 검증 순서는
-[개발 문서의 리서치 API 항목](docs/development.md#리서치-api-이슈-12)에 있습니다.
-
-## 유지보수와 선택 검사
-
-화면은 이미지 에셋 없이 `frontend/assets/theme.css`와 Streamlit 테마 설정으로 구성합니다.
-
-```bash
-python -m black --check backend frontend tests scripts
-python -m flake8 backend frontend tests scripts
-python -m pytest -q
-```
-
-브라우저 검사는 선택 도구인 `playwright==1.63.0`과 Microsoft Edge가 필요합니다.
-`python -m pip install playwright==1.63.0`으로 설치합니다. Edge가 없다면
-`python -m playwright install msedge`로 설치할 수 있습니다.
-API 8000과 UI 8501을 실행한 상태에서 다음 검사를 실행합니다.
-
-```bash
-python scripts/check_ui.py
-python scripts/check_flight_replay.py --repeats 10
-```
-
-ANOVA의 실제 저장 결과가 연결된 서버에서는 `python scripts/check_anova.py`로
-데스크톱·모바일 차트, 표, 새로고침과 메뉴 이동을 검사할 수 있습니다.
-
-`check_ui.py`는 메뉴 4개, 상세 화면과 돌아가기, 비행 경로 재생, 데스크톱·모바일 배치를 검사합니다.
-
-검사 결과는 실행 시 생성되는 Git 제외 경로 `artifacts/ui/`에 저장됩니다.
-해당 경로의 기존 파일이나 별도 디자인 문서는 앱 실행에 필요하지 않습니다.
-
-## 환경 변수
-
-| 변수 | 기본값 | 용도 |
+| | AI 포트폴리오 | S&P500 매수 후 보유 |
 | --- | --- | --- |
-| `API_PORT` | `8000` | 호스트에서 접속하는 API 포트 |
-| `DASHBOARD_PORT` | `8501` | 호스트에서 접속하는 화면 포트 |
-| `API_BASE_URL` | Compose에서 `http://api:8000`으로 지정 | dashboard의 API 주소. Python을 직접 실행할 때 기본값은 `http://127.0.0.1:8000` |
+| 누적 수익률 | +6.87% | +12.4% |
+| 최대 하락폭(MDD) | −1.83% | −8.88% |
+| 변동성(연환산) | 4.69% | 13.17% |
 
-호스트 포트를 변경하려면 `.env.example`을 `.env`로 복사하고 포트를 수정합니다.
-포트 변경 후에도 컨테이너 내부 API 주소는 그대로입니다.
-서비스는 호스트의 `127.0.0.1`에만 공개됩니다.
-`.env`, API 키, 개인 데이터·추가 학습 모델·실행 상태는 Git이나 이미지에 포함하지 않습니다.
-팀이 명시적으로 배포하는 `shared/investment_demo.zip`은 Git 추적 예외이며 기본 이미지에는 포함하지 않습니다.
-투자 실행과 Docker 권한 준비는 [투자 실행 안내](docs/investment.md)를 참고하세요.
+수익은 시장보다 낮았지만 훨씬 덜 흔들린 방어형 결과이며, 화면도 이 사실을 그대로 보여 줍니다.
 
-## 중지
+---
+
+## 주요 기능
+
+| 화면 | 기능 |
+| --- | --- |
+| **포트폴리오** | 기간 누적 수익률 카드, 비행기가 수익률 선을 따라 나는 인터랙티브 차트(▷ 비행 경로 재생), 보유 ETF 도넛 차트, 핵심 지표 |
+| **ETF 분석** | ETF를 골라 AI가 왜 그 비중을 정했는지(SHAP), 가격 흐름, 다른 자산과 같이 움직이는지 확인. 자세히 보기에서 RSI·MACD, 결정일별 판단 근거, 관계 지도 |
+| **운용 리포트** | AI가 언제·왜 사고팔았는지, S&P500 대비 위험(MDD·변동성·VaR·CVaR), 다른 전략과의 성과 비교와 ANOVA 검증, 백테스트 계좌를 이어서 계산한 **AI의 다음 계획** |
+| **AI 도우미** | 질문과 기준일을 넣으면 뉴스 DB에서 근거를 찾아 출처와 위험 태그를 붙여 답변. 진행 단계를 실시간으로 표시 |
+| **초보자용 화면** | 결론을 먼저 쉬운 말로, 어려운 용어는 마우스를 올리면 뜻·좋은 방향·예시 표시, 국내 앱과 같은 색(빨강 = 이익, 파랑 = 손실), 글씨 크게·다크 모드 |
+
+<table>
+  <tr>
+    <td><img src="docs/images/etf-analysis.png" alt="ETF 분석 화면"></td>
+    <td><img src="docs/images/report.png" alt="운용 리포트 화면"></td>
+  </tr>
+  <tr>
+    <td align="center">ETF 분석</td>
+    <td align="center">운용 리포트</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/ai-assistant.png" alt="AI 도우미 화면"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">AI 도우미</td>
+  </tr>
+</table>
+
+---
+
+## 기술 스택
+
+| 구분 | 기술 |
+| --- | --- |
+| 프론트엔드 | Streamlit, Altair(Vega-Lite), 커스텀 컴포넌트(HTML·CSS·JavaScript) |
+| 백엔드 | FastAPI, Pydantic, httpx |
+| AI·분석 | PPO(Stable-Baselines3, PyTorch), SHAP, ANOVA·Tukey HSD(SciPy·statsmodels), LangGraph, Claude API |
+| 데이터 | pandas·NumPy, Parquet·CSV, ChromaDB(뉴스 벡터 DB), diskcache(답변 캐시) |
+| 인프라 | Docker Compose, GitHub Actions(CI: Black·flake8·pytest·Docker smoke) |
+| 협업 | GitHub(이슈·PR), CodeRabbit(코드 리뷰), Notion |
+
+---
+
+## 시스템 아키텍처
+
+```mermaid
+flowchart LR
+    U[사용자 브라우저] --> D[Streamlit 대시보드<br/>:8501]
+    D -- HTTP --> A[FastAPI 서버<br/>:8000]
+
+    subgraph API[FastAPI]
+        I[투자 AI<br/>/backtest /optimize /next-plan]
+        P[성능 분석<br/>/performance/*]
+        N[인사이트<br/>/risk /rebalancing /assets]
+        R[리서치<br/>/research /research/stream]
+    end
+    A --- I & P & N & R
+
+    I --> M[(학습된 PPO 모델<br/>백테스트 기록)]
+    P --> S[(SHAP·ANOVA 결과)]
+    N --> M
+    R --> G[LangGraph 에이전트]
+    G --> C[(ChromaDB 뉴스 DB)]
+    G --> L[Claude API]
+    R --> K[(답변 캐시)]
+```
+
+- **화면은 계산하지 않습니다.** Streamlit은 모델을 직접 불러오지 않고 FastAPI가 계산한 값만 HTTP로 받아 보여 줍니다.
+- **투자 AI:** 매일 ETF별 수익률·RSI·MACD, 경제 지표 13개, 뉴스 위험 점수, 현재 계좌 상태를 보고 비중을 정합니다. 실제 거래는 월초·뉴스 위험 증가·비중 차이가 클 때만 합니다.
+- **리서치 에이전트:** 질문을 하위 검색으로 나눈 뒤, 뉴스 DB 검색 → 관련성 검증 → 필요하면 검색어 수정 → 근거로 답변하는 단계를 거칩니다(Self-Correction).
+- **Docker Compose:** `api`, `dashboard` 두 컨테이너와 뉴스 DB를 볼륨에 복사하는 `news-db-init`으로 구성됩니다.
+
+---
+
+## 팀원 및 역할
+
+| 이름 | 역할 | 주요 작업 |
+| --- | --- | --- |
+| 신연아 | 데이터 | ETF·경제 지표 수집과 전처리, Walk-Forward 학습 입력 생성 |
+| 윤찬민 | 투자 AI | 강화학습 환경·보상 설계, PPO 등 4개 모델 학습, 저회전 거래 규칙, 추론 서버 |
+| 언령 | 성능 분석 | 백테스트 성과 지표, 벤치마크 비교, SHAP 해석, ANOVA 통계 검증 |
+| 이해찬 | 뉴스 AI | 뉴스·공시 수집, AI 위험 태깅, 뉴스 RAG 리서치 에이전트 |
+| 조형준 | 웹·통합 | Streamlit 화면 설계·구현, FastAPI 연동과 대시보드 API, Docker 통합 실행, AI 도우미 성능 개선 |
+
+---
+
+## 기술적 고민
+
+### 웹·통합 (조형준)
+1. **초보자 눈높이:** 숫자보다 결론을 먼저 쉬운 말로 보여 주고, 메뉴를 "내 돈 지금 어때?"처럼 초보자의 질문으로 나눴습니다. 계산 근거는 자세히 보기 뒤로 보냈습니다.
+2. **용어 장벽:** ? 아이콘 대신 어려운 용어에 밑줄을 긋고, 올리면 뜻·좋은 방향·예시가 보이게 했습니다(키보드·터치 지원).
+3. **정직한 정보:** 시장보다 낮은 수익도 S&P500과 나란히 그대로 보여 주고, 근거 없이 정해진 "±15%면 비슷" 기준은 지웠습니다.
+4. **AI 도우미 속도:** 단계별 시간을 재서 AI 호출 9번을 차례로 기다리는 병목을 찾았습니다. 독립적인 검색 3개를 병렬로 처리해 약 43초를 30초로 줄였고, 같은 질문은 캐시로 즉시 답합니다.
+5. **흥미 요소:** 비행기가 수익률 선을 따라 나는 인터랙티브 차트와 비중이 움직이는 막대를 넣었고, 근거가 약한 효과는 뺐습니다.
+
+### 데이터 (신연아)
+1. **미래 정보 차단:** 경제 지표를 실제로 발표되어 쓸 수 있게 된 날짜 기준으로 맞춰, 모델이 그날 알 수 없던 값을 보지 않게 했습니다.
+2. **결측 처리:** ETF 15개와 경제 지표 13개의 공통 유효 기간(2019-02-05 ~ 2026-09-30)만 쓰고, 빈 값을 앞뒤 값으로 메우지 않았습니다.
+3. **Walk-Forward 분할:** 학습 4년 → 평가 1년을 세 구간으로 나누고, 정규화 기준은 각 학습 구간 데이터로만 계산했습니다.
+4. **재현 가능한 입력:** 수집부터 분할까지 6단계 스크립트로 만들고, 학습 입력을 검증된 ZIP과 해시로 공유했습니다.
+
+### 투자 AI (윤찬민)
+1. **잦은 매매와 비용:** 월초·뉴스 위험 0.7 이상·비중 차이 10% 이상일 때만 거래하는 저회전 규칙으로, 187거래일 중 11일만 거래했습니다.
+2. **분산과 단순함:** 목표 비중 3% 미만은 빼고 상위 7개만 남겨 지나치게 잘게 나뉜 포트폴리오를 막았습니다.
+3. **손실 제한:** 최대 하락폭이 15%를 넘으면 현금으로 바꾸는 Safe-Guard를 학습 환경과 추론에 똑같이 적용했습니다.
+4. **공정한 평가:** PPO·RecurrentPPO·SAC·TD3를 같은 환경에서 비교하고, 뉴스 위험 점수 포함·제외 실험을 나눴으며, 2026년은 최종 독립 평가용으로만 남겼습니다.
+
+### 성능 분석 (언령)
+1. **공정한 비교:** PPO를 MVO·동일가중·S&P500과 같은 비용 규칙, 같은 손실 제한 규칙으로 비교했습니다.
+2. **일관된 지표:** 수익률·Sharpe·MDD·VaR 등 12개 지표를 한 모듈에서 계산해 화면과 보고서 숫자를 맞췄습니다.
+3. **설명 가능성:** SHAP으로 결정마다 어떤 신호가 비중을 올리고 내렸는지 계산하고, 피처를 금리 환경·뉴스 위험 같은 읽기 쉬운 요인으로 묶었습니다.
+4. **통계 검증:** ANOVA와 Tukey 사후검정으로 전략 간 차이가 우연인지 확인하고, 정규성·등분산 가정도 점검했습니다.
+
+### 뉴스 AI (이해찬)
+1. **뉴스 수집:** NYT·MarketWatch·SEC 공시에서 2019~2025년 기사·공시 약 6만 4천 건을 모으고, 중단돼도 이어서 받도록 캐시를 두었습니다.
+2. **위험 점수화:** AI로 기사마다 위험 유형과 수준을 태깅해 ETF별 일별 위험 점수를 만들고, 이를 투자 AI 입력으로 넘겼습니다.
+3. **비용과 품질:** 대량 태깅은 일괄 요청(Batch)으로 비용을 줄이고, 기준 라벨과의 일치도를 측정해 통과한 모델만 썼습니다.
+4. **근거 있는 답변:** LangGraph로 계획 → 검색 → 관련성 검증 → 검색어 수정 → 답변 단계를 만들고, 모든 답에 출처를 달았습니다.
+
+---
+
+## 실행 방법
+
+**필요한 것:** Docker Desktop(Linux 컨테이너, Docker Compose v2), Git
 
 ```bash
-docker compose down
+git clone https://github.com/neibler/first-class.git
+cd first-class
+cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
+docker compose up --build -d --wait
 ```
 
-미구현 학교 요구사항, CI 검사와 CD 결정 사항은
-[개발 상태 문서](docs/development.md)에 기록합니다.
+| 접속 대상 | 주소 |
+| --- | --- |
+| 대시보드 | http://localhost:8501 |
+| API 문서(Swagger) | http://localhost:8000/docs |
+| API 상태 | http://localhost:8000/health |
 
-본 시스템은 교육 목적으로 개발되며 실제 투자 조언에 사용할 수 없습니다.
-백테스팅 성과는 미래 수익을 보장하지 않습니다.
+학습된 팀 공유 모델이 이미지에 포함되어 있어, **포트폴리오·ETF 분석·운용 리포트는 키 없이 바로 동작**합니다.
+**AI 도우미**만 Claude API 키와 뉴스 DB가 필요합니다.
 
+**환경 변수 (`.env`)** — 값은 각자 입력하며 Git에 올리지 않습니다.
 
-## 뉴스 리서치
-
-질문·기준일·ETF로 뉴스 근거를 검색하고 답변과 출처를 표시합니다.
-[RESEARCH_INTEGRATION.md](RESEARCH_INTEGRATION.md)에서 DB·API 키 설정을 확인하세요.
-기존 투자 모델 재학습은 필요하지 않습니다.
-
-
-## 투자 강화학습 모델 4종 (학습은 수동 실행)
-
-PPO / RecurrentPPO / SAC / TD3는 동일한 PortfolioEnv를 사용합니다.
-기존 PPO 데모는 유지하며 새 실험은 모델·seed별 개별 bundle로 저장합니다.
-설정은 `config/multi_model.json`, 서비스 선택은 `config/serving.json`입니다.
-
-### 새 clone의 환경 및 입력 데이터 준비
-
-아래는 clone한 저장소 루트에서 실행합니다. `python --version`으로 Python 3.12를 확인하고,
-가상환경이 이미 준비되어 있다면 생성·설치 단계는 생략합니다.
-
-```powershell
-python --version
-python -m venv .venv312
-.\.venv312\Scripts\python.exe -m pip install -r backend/investment_ai/requirements.txt
-$env:INVESTMENT_AI_HOME = "$PWD/runtime"
-.\.venv312\Scripts\python.exe scripts/install_training_inputs.py
-.\.venv312\Scripts\python.exe local_run.py preflight --config config/multi_model.json
+```bash
+# AI 도우미(Claude). 본인 키를 입력: https://console.anthropic.com
+ANTHROPIC_API_KEY=
+# 뉴스 DB 폴더 (비워 두면 ./data/processed/news/chroma)
+NEWS_CHROMA_HOST_PATH=
+# 선택: 접속 포트
+API_PORT=8000
+DASHBOARD_PORT=8501
 ```
 
-`install_training_inputs.py`는 검증된 학습 입력 ZIP을 설치합니다. 현재 config의
-`data/prepared/d1e0a7c0b46d/market.parquet`, `news.parquet`와 일치하는 파일입니다.
-기존 파일이 다르면 덮어쓰지 않고 오류를 냅니다. preflight에서 기간
-2019-02-05~2026-09-30, 매크로 13개, observation 376과 세 평가 구간을 확인하세요.
-모델 설치는 별도입니다. 과거 E 모델 ZIP의 2021~2025 입력은 최신 학습 입력을 대신하지 않습니다.
+뉴스 수집용 키(`NYT_API_KEY`, `MEDIACLOUD_API_KEY`, `SEC_USER_AGENT`)는 데이터를 새로 모을 때만 필요하며 앱 실행에는 필요 없습니다.
 
-원본으로 입력을 다시 만들 때만 `prepare_training_inputs`를 실행합니다.
-시장 원본과 `runtime/data/news/raw/news_risk_nyt_2019_2026.csv`가 필요합니다.
-자세한 준비 절차는 [입력 기간 안내](docs/TRAINING_2019_2026.md)를 따르세요.
-재생성은 일반·다중 모델·risk_score 제외 설정의 데이터 경로를 함께 갱신합니다.
-기존 학습 모델은 변경하지 않으며 저장된 hash와 다른 데이터로의 재평가는 거부될 수 있습니다.
-
-### 학습 없이 계획 확인
-
-입력 설치와 preflight가 성공한 뒤 실행하세요:
-
-```powershell
-.\.venv312\Scripts\python.exe local_run.py train --config config/multi_model.json --model ppo --reward return_mdd --timesteps 100000 --seed 42 --dry-run
+```bash
+docker compose down         # 중지
 ```
 
-나중에 직접 학습할 때는 위 명령에서 `--dry-run`을 제거합니다.
-`--model`을 `recurrent_ppo`, `sac`, `td3`로 바꾸면 같은 환경의 다른 모델을 학습합니다.
-seed 반복·평가·비교·서비스 변경과 향후 Walk-Forward의 조건은
-[MULTI_MODEL_TRAINING.md](MULTI_MODEL_TRAINING.md)를 참고하세요.
-현재 기본 설정은 명시적인 Walk-Forward 세 구간입니다.
+> 더 자세한 실행·API·검사 방법은 [실행·API 상세 안내](docs/RUNNING.md), 모델 학습과 데이터 준비는 [학습 안내](docs/TRAINING.md)를 보세요.
 
-| 구간 | 학습 | 평가 |
-|---|---|---|
-| window_0 | 2019-02-05~2022-12-30 | 2023-01-03~2023-12-29 |
-| window_1 | 2020-01-02~2023-12-29 | 2024-01-02~2024-12-31 |
-| window_2 | 2021-01-04~2024-12-31 | 2025-01-02~2025-12-31 |
+---
 
-과거 80/20 단일 분할은 이전 E 모델의 실험 설정입니다. 현재 기본 설정과 구분하세요.
-종류·설정 선정 후 `config/final_2026.json`으로 2022~2025 학습,
-2026-01-02~2026-09-30 독립 최종 평가를 수행합니다.
+## 디렉터리 구조와 API
 
-## 최신 학습 완료 모델 공유
-
-최신 PPO 모델·평가·SHAP과 필수 데이터 설치·실행은 [공유 모델 안내](shared/TRAINED_MODELS.md)를 따릅니다.
-기존 install_demo.py는 과거 PPO 데모입니다. 새 공유본은 scripts/install_trained_models.py로 설치합니다.
-
-
-## 새 clone의 학습 입력 준비
-
-학습 환경 의존성을 설치한 후 아래 순서로 실행합니다. 학습 입력은 이전 E 모델 설치 ZIP과 분리되어 있습니다.
-
-```powershell
-python scripts/install_training_inputs.py
-python local_run.py preflight --config config/multi_model.json
-python local_run.py train --config config/multi_model.json --model ppo --seed 22 --dry-run
+```text
+first-class/
+├── backend/
+│   ├── main.py               # FastAPI 앱 (라우터 등록)
+│   ├── investment_ai/        # 강화학습 환경·학습·추론·백테스트, /optimize /backtest /next-plan
+│   ├── performance/          # 성과 지표·SHAP·ANOVA, /performance/*
+│   ├── news_research/        # 뉴스 수집·위험 태깅·RAG 에이전트
+│   ├── insights_api.py       # 대시보드용 API (/risk /rebalancing /assets)
+│   └── research_api.py       # /research, /research/stream
+├── frontend/
+│   ├── app.py                # Streamlit 진입점·메뉴
+│   ├── app_pages/            # 화면 11개 (메뉴 4 + 상세 7)
+│   └── assets/               # 테마 CSS, 애니메이션 컴포넌트(JS)
+├── data_process/             # 데이터 수집·전처리 스크립트
+├── config/                   # 모델·서빙·에이전트 설정
+├── shared/                   # 팀 공유 모델·학습 입력
+├── tests/                    # pytest (API·화면·에이전트)
+└── docs/                     # 상세 문서
 ```
 
-기본 Docker 이미지도 같은 검증된 training_inputs ZIP을 설치하여 Correlation에 사용합니다. 사용자 지정 runtime을 마운트하면 `python scripts/install_training_inputs.py --destination <해당 경로>`로 먼저 설치하세요. 모델은 별도로 설치/선택해야 합니다. 거래 정책 버전이 없는 이전 공유 모델은 새 추론 코드에서 거부됩니다. 해당 모델의 새 정책 학습본으로 공유 패키지를 갱신해야 합니다.
+**주요 API** (전체 명세는 실행 후 http://localhost:8000/docs)
 
+| API | 설명 |
+| --- | --- |
+| `GET /health`, `GET /ready` | 서버·모델 상태 |
+| `GET /backtest` | 활성 모델의 백테스트 결과(수익률·지표·보유 비중) |
+| `POST /optimize` | 현재 시장 데이터로 목표 비중 계산(주문 없음) |
+| `GET /next-plan` | 백테스트 계좌를 이어서 계산한 다음 거래일 계획 |
+| `GET /risk`, `GET /rebalancing`, `GET /assets/{ticker}/history` | VaR·CVaR, 날짜별 비중 변화, ETF 가격·RSI·MACD |
+| `GET /performance/model-shap`, `/performance/statistics`, `/performance/correlation-matrix` | SHAP 판단 근거, ANOVA 결과, ETF 상관 행렬 |
+| `POST /research`, `POST /research/stream`, `GET /research/coverage` | 뉴스 리서치 답변, 실시간 진행 로그, 뉴스 DB 날짜 범위 |
 
-### Low-churn 투자 실행 baseline
+**데이터 저장소** (관계형 DB가 없어 ERD 대신 정리)
 
-새 실행 정책과 보상은 [baseline 안내](docs/LOW_CHURN_BASELINE.md)를 따릅니다.
-`config/low_churn_baseline.json`으로 선택하며 기존 공유 모델의 정책을 바꾸지 않습니다.
+| 저장소 | 내용 |
+| --- | --- |
+| Parquet·CSV | 시장·경제 지표 학습 입력, 백테스트 기록 |
+| 모델 번들(ZIP) | 학습된 PPO 모델·정규화 기준·평가 결과 |
+| ChromaDB | 뉴스·공시 임베딩(리서치 검색용) |
+| diskcache | AI 도우미 답변 캐시(7일) |
+
+---
+
+## 회고와 향후 개선
+
+**아쉬운 점**
+- 초보자가 실제로 더 쉽게 느끼는지는 사용자 테스트로 측정하지 못했습니다.
+- 모의 운용 수익률이 S&P500보다 낮았습니다.
+
+**배운 점**
+- 서비스는 사람이 쓰기에 사용자의 눈높이에 공감해야 하고, AI가 빠르게 만든 결과도 근거를 확인해야 한다는 것을 배웠습니다.
+
+**향후 개선**
+- **개인화 포트폴리오:** 투자 성향·목표·기간을 입력받아 맞춤 비중과 위험 한도를 제안하는 방향으로 확장하고 싶습니다.
+
+---
+
+본 시스템은 교육 목적으로 개발되었으며 실제 투자 조언이 아닙니다. 과거 성과가 미래 수익을 보장하지 않습니다.

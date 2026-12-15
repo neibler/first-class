@@ -229,7 +229,7 @@ HTTP 응답만 먼저 종료하고 유료 작업을 백그라운드에 남기는
 1. 서버 환경에 키를 준비하고 기본 경로의 기존 DB·인덱스와 로컬 임베딩 캐시를 확인한다.
    컬렉션 `financial_news`, 임베딩 `all-MiniLM-L6-v2` 384차원, cosine을 사용한다.
    DB의 보고된 데모 범위는 2023~2025이며 기준일 예시는 `2025-04-10`이다.
-2. README의 단일 worker Uvicorn 명령으로 시작하고 `/health`, `/docs`, `/openapi.json`을 확인한다.
+2. [실행·API 상세 안내](RUNNING.md)의 단일 worker Uvicorn 명령으로 시작하고 `/health`, `/docs`, `/openapi.json`을 확인한다.
 3. Swagger에서 예시 질문을 **한 번** 실행한다. 이 단계부터 실제 유료 LLM 호출이 발생한다.
    `sources.n`↔답변/태그 인용, 실제 기사 URL·날짜, 기준일 이후 정보 차단을 확인한다.
 4. 다음과 같이 요청 시작부터 응답 본문 수신까지 측정한다. 냉시작과 이후 실행을 구분하고,
