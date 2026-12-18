@@ -21,7 +21,11 @@ def build_parser():
     parser.add_argument("--extra-steps", type=int, default=None)
     parser.add_argument("--output", type=Path, help="New directory for resumed bundle")
     parser.add_argument("--model", choices=("ppo", "recurrent_ppo", "sac", "td3"))
-    parser.add_argument("--reward", choices=("return", "sharpe", "return_mdd"))
+    # ✂️【삭제 · GitHub 원본】parser.add_argument("--reward", choices=("return", "sharpe", "return_mdd"))
+    # ✅【추가 · 납품판】--reward relative_return 으로 상대 수익 보상을 선택할 수 있음
+    parser.add_argument(
+        "--reward", choices=("return", "sharpe", "return_mdd", "relative_return")
+    )
     parser.add_argument("--timesteps", type=int)
     parser.add_argument("--seed", type=int)
     parser.add_argument("--seeds", nargs="+", type=int)

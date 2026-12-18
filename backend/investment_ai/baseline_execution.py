@@ -4,24 +4,35 @@ import numpy as np
 
 POLICY = "executed_drift_capped_hysteresis_v1"
 CASH_POLICY = "executed_drift_capped_hysteresis_cash_v2"
+PRIORITY_POLICY = "executed_drift_prioritized_cash_v3"
 EPS = 1e-12
 
 
 def enabled(config):
-    return config.get("execution_policy") in (POLICY, CASH_POLICY)
+    return config.get("execution_policy") in (POLICY, CASH_POLICY, PRIORITY_POLICY)
 
 
 def policy_for(config):
     from .rebalancing import REBALANCE_POLICY
 
     policy = config.get("execution_policy", REBALANCE_POLICY)
-    if policy not in (REBALANCE_POLICY, POLICY, CASH_POLICY):
+    if policy not in (REBALANCE_POLICY, POLICY, CASH_POLICY, PRIORITY_POLICY):
         raise ValueError("Unsupported execution_policy")
     return policy
 
 
 def validate(config):
     policy_for(config)
+    if config.get("include_decision_state", False) and not enabled(config):
+        raise ValueError("Decision-state observation requires low-churn execution")
+    target_limit = config.get("max_asset_target_weight")
+    if target_limit is not None and (
+        config.get("execution_policy") != PRIORITY_POLICY
+        or isinstance(target_limit, bool)
+        or not isinstance(target_limit, (int, float))
+        or not 0 < target_limit <= 1
+    ):
+        raise ValueError("max_asset_target_weight requires prioritized execution and a limit in (0, 1]")
     for key, default in (
         ("portfolio_distance_threshold", 0.10),
         ("max_rebalance_turnover", 0.15),
@@ -41,6 +52,20 @@ def validate(config):
             raise ValueError(f"Invalid {key}")
     if config.get("sell_threshold", 0.03) > config.get("buy_threshold", 0.05):
         raise ValueError("sell_threshold must not exceed buy_threshold")
+    policy = str(config.get("risk_event_policy", "E0")).upper()
+    trigger = config.get("risk_event_trigger_threshold", config.get("risk_rebalance_threshold", 0.7))
+    rearm = config.get("risk_event_rearm_threshold", trigger)
+    if policy not in {"E0", "E1", "E2"}:
+        raise ValueError("risk_event_policy must be E0, E1 or E2")
+    if (
+        isinstance(trigger, bool)
+        or isinstance(rearm, bool)
+        or not isinstance(trigger, (int, float))
+        or not isinstance(rearm, (int, float))
+        or not np.isfinite([trigger, rearm]).all()
+        or not 0 <= rearm <= trigger <= 1
+    ):
+        raise ValueError("Invalid risk_rebalance_threshold or risk event thresholds")
 
 
 def weights(value):
@@ -69,7 +94,7 @@ def cash_turnover(current, target):
 def turnover(current, target, config):
     from .rebalancing import portfolio_weight_distance
 
-    if config.get("execution_policy") == CASH_POLICY:
+    if config.get("execution_policy") in (CASH_POLICY, PRIORITY_POLICY):
         return cash_turnover(current, target)
     return portfolio_weight_distance(current, target)
 
@@ -89,7 +114,13 @@ def normalize_target(value):
     return raw
 
 
-def reasons(date, previous_date, current, last, risk, mdd, config, stopped=False):
+def reasons(date, previous_date, current, last, risk, mdd, config, stopped=False, risk_event=False):
+    # [리밸런싱 사유 판단] 오늘 새 목표 비중을 만들지 결정한다.
+    # - MDD 15% 손절이면 다른 사유보다 우선해 "mdd_stop"
+    # - 매월 첫 거래일이면 "monthly"
+    # - E2 정책: event_integration 에서 넘어온 risk_event=True 이면 "risk_event"
+    #   (E0 구 규칙은 위험 점수가 0.70 이상인 날마다 매번 리밸런싱)
+    # - 실제 비중이 마지막 목표에서 10% 이상 벗어나면 "portfolio_weight_distance"
     from .accounting import safeguard_breached
     from .rebalancing import is_monthly_rebalance_day, portfolio_weight_distance
 
@@ -107,8 +138,11 @@ def reasons(date, previous_date, current, last, risk, mdd, config, stopped=False
     result = []
     if is_monthly_rebalance_day(date, previous_date):
         result.append("monthly")
-    if risk.max() >= config.get("risk_rebalance_threshold", 0.7) - EPS:
-        result.append("risk_score")
+    if str(config.get("risk_event_policy", "E0")).upper() == "E0":
+        if risk.max() >= config.get("risk_rebalance_threshold", 0.7) - EPS:
+            result.append("risk_score")
+    elif risk_event:
+        result.append("risk_event")
     if (
         portfolio_weight_distance(current, last)
         >= config.get("portfolio_distance_threshold", 0.10) - EPS
@@ -117,13 +151,13 @@ def reasons(date, previous_date, current, last, risk, mdd, config, stopped=False
     return result or ["hold"]
 
 
-def executable_target(raw, current, config):
-    """Retain eligible incumbents; admit new assets only into available slots.
-
-    If proportional partial exits still occupy slots, defer new entries. There
-    is no order queue: the next trigger recalculates everything from scratch.
-    """
-
+def eligible_target(raw, current, config):
+    """Apply the original entry/exit hysteresis and holdings limit."""
+    # [매수 5% / 매도 3% 히스테리시스]
+    # - 보유 중인 ETF: 목표 비중이 3%(sell_threshold) 이상이면 유지, 미만이면 전량 매도
+    # - 미보유 ETF: 목표 비중이 5%(buy_threshold) 이상일 때만 신규 매수
+    # - 3%~5% 사이 완충 구간 덕분에 같은 ETF를 사고팔기를 반복하지 않는다.
+    # - 최대 보유 종목 수(max_holdings, 기본 7)와 종목당 최대 비중(max_asset_target_weight)도 여기서 적용
     raw, current = normalize_target(raw), weights(current)
     if raw.shape != current.shape or not np.isclose(raw.sum(), 1):
         raise ValueError("Invalid raw target")
@@ -140,8 +174,48 @@ def executable_target(raw, current, config):
     desired = np.where(keep, raw, 0.0)
     if desired.sum() > 0:
         desired /= desired.sum()
+    target_limit = config.get("max_asset_target_weight")
+    if target_limit is not None:
+        desired = cap_eligible_weights(desired, target_limit)
+    return desired, new, limit
+
+
+def cap_eligible_weights(desired, limit):
+    """Redistribute pro rata among eligible assets until they reach their cap."""
+    result = np.zeros_like(desired)
+    eligible = desired > 0
+    if int(eligible.sum()) * limit <= 1:
+        result[eligible] = limit
+        return result
+    remaining = 1.0
+    while eligible.any():
+        proposed = desired[eligible] * (remaining / desired[eligible].sum())
+        over_limit = proposed >= limit
+        if not over_limit.any():
+            result[eligible] = proposed
+            break
+        capped = np.flatnonzero(eligible)[over_limit]
+        result[capped] = limit
+        eligible[capped] = False
+        remaining -= len(capped) * limit
+    return result
+
+
+def executable_target(raw, current, config):
+    """Convert a fresh policy action into a feasible next-close target."""
+    desired, new, limit = eligible_target(raw, current, config)
+    current = weights(current)
+    if config.get("execution_policy") == PRIORITY_POLICY:
+        return prioritized_target(desired, current, config)
     desired_turnover = turnover(current, desired, config)
     cap = config.get("max_rebalance_turnover", 0.15)
+    initial_entry_exception = (
+        config.get("initial_entry_full_entry", False)
+        and float(current.sum()) <= EPS
+        and desired_turnover > EPS
+    )
+    if initial_entry_exception:
+        cap = desired_turnover
 
     def adjust(target):
         distance = turnover(current, target, config)
@@ -175,6 +249,53 @@ def executable_target(raw, current, config):
     if turnover(current, adjusted, config) > cap + EPS:
         raise ValueError("Executable turnover exceeds cap after dust cleanup")
     return desired, adjusted, desired_turnover
+
+
+def prioritized_target(desired, current, config):
+    """Use sell capacity to free slots, then fund feasible buys on the same close."""
+    # [1회 회전율 상한 15%] (execution_policy = executed_drift_prioritized_cash_v3)
+    # - 목표까지의 거리가 15%(max_rebalance_turnover) 이하이면 한 번에 목표로 이동
+    # - 전액 현금 계좌의 첫 진입은 상한 예외(initial_entry_full_entry)
+    # - 15%를 넘으면 한도 안에서 우선순위대로 거래:
+    #   ① 목표에서 빠진 작은 포지션부터 매도 → ② 초과 비중 축소 → ③ 남은 한도로 매수
+    desired, current = weights(desired), weights(current)
+    limit = config.get("max_holdings") or len(current)
+    if current.shape != desired.shape or any(
+        np.count_nonzero(value > EPS) > limit for value in (current, desired)
+    ):
+        raise ValueError("Invalid holdings for prioritized execution")
+    distance = cash_turnover(current, desired)
+    cap = config.get("max_rebalance_turnover", 0.15)
+    if distance <= cap or (config.get("initial_entry_full_entry", False) and current.sum() <= EPS):
+        return desired, desired.copy(), distance
+
+    # Close small positions that are excluded by the target before trimming
+    # retained positions. Partial exits still occupy a slot.
+    adjusted = current.copy()
+    remaining = cap
+    exits = np.flatnonzero((desired <= EPS) & (current > EPS))
+    for index in exits[np.argsort(current[exits], kind="stable")]:
+        sale = min(float(adjusted[index]), remaining)
+        adjusted[index] -= sale
+        remaining -= sale
+        if remaining <= EPS:
+            break
+    cuts = np.maximum(adjusted - desired, 0.0)
+    if remaining > EPS and cuts.sum() > EPS:
+        adjusted -= cuts * min(1.0, remaining / cuts.sum())
+
+    deficit = np.maximum(desired - adjusted, 0.0)
+    entries = np.flatnonzero((adjusted <= EPS) & (deficit > EPS))
+    entries = entries[np.argsort(-desired[entries], kind="stable")]
+    slots = limit - np.count_nonzero(adjusted > EPS)
+    deficit[entries[slots:]] = 0.0
+    if deficit.sum() > EPS:
+        budget = min(cap, max(0.0, 1.0 - adjusted.sum()))
+        adjusted += deficit * min(1.0, budget / deficit.sum())
+    weights(adjusted)
+    if np.count_nonzero(adjusted > EPS) > limit or cash_turnover(current, adjusted) > cap + EPS:
+        raise ValueError("Prioritized target exceeds execution limits")
+    return desired, adjusted, distance
 
 
 def execute(current, target, rate):

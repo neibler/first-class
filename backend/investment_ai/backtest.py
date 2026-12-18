@@ -1,4 +1,11 @@
-"""Same accounting and full evaluation horizon for agents and benchmarks."""
+"""Same accounting and full evaluation horizon for agents and benchmarks.
+
+【납품판 설명 · ④ 일별 재생】이 파일의 로직은 수정할 필요 없음:
+  run_backtest() 는 매일 env 의 observation (이제 24차원) 과
+  PredictionSession.predict → env.action_weights (이제 숫자 2개 → 비중 15개) 를 호출하므로,
+  portfolio_env.py 를 교체하면 여기의 재생도 자동으로 납품판 방식으로 동작함.
+  납품판 formal.py 의 replay() 에 해당.
+"""
 
 import numpy as np
 import pandas as pd

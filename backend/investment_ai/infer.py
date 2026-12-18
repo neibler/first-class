@@ -101,7 +101,14 @@ def predict_weights(
     if not isinstance(elapsed, int) or elapsed < 0:
         raise ValueError("days_since_rebalance must be a nonnegative integer")
     phase = rebalance_phase(clock["episode_elapsed_bars"], config["rebalance_days"])
-    obs = env.observation_at(len(data.dates) - 1, held, dd, mdd, phase)
+    # ✂️【삭제 · GitHub 원본】obs = env.observation_at(len(data.dates) - 1, held, dd, mdd, phase)
+    # ✅【추가 · 납품판】24차원 입력에는 「지난번 승인된 목표」도 필요하므로, state 에 last_approved_weights 로 전달 가능
+    approved = state.get("last_approved_weights")
+    approved = (
+        None if approved is None
+        else np.array([approved[a] for a in data.assets], dtype=float)
+    )
+    obs = env.observation_at(len(data.dates) - 1, held, dd, mdd, phase, approved=approved)
     recurrent = config.get("model_type", "ppo") == "recurrent_ppo"
     stopped = (
         state.get("stopped", False)
